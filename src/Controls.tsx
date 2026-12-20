@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, Cloud, Code2, Copy, Link2, MessageCircle, Mic, MicOff, MonitorUp, Radio, Settings2, SmilePlus, Video, VideoOff, X, Zap } from 'lucide-react';
+import { ArrowUp, Cloud, Code2, Copy, Download, Link2, MessageCircle, Mic, MicOff, MonitorUp, Radio, Settings2, SmilePlus, Video, VideoOff, X, Zap } from 'lucide-react';
 import { colors, emojis, reactionOptions, statuses, type ChatMessage, type Profile } from './model';
 import { AvatarIcon } from './People';
+import type { InstallPlatform } from './useInstall';
 
 type DockProps={mic:boolean;camera:boolean;sharing:boolean;toggleMic:()=>void;toggleCamera:()=>void;toggleShare:()=>void;onReact:(emoji:string)=>void;chat:boolean;onChat:()=>void;onProfile:()=>void;onInvite:()=>void};
 export function Dock(p:DockProps){
@@ -21,22 +22,27 @@ export function Dock(p:DockProps){
   </div></div>;
 }
 
-export function Modal({title,subtitle,icon,children,close}:{title:string;subtitle:string;icon:ReactNode;children:ReactNode;close:()=>void}) {
+export function Modal({title,subtitle,icon,children,close,dismissible=true}:{title:string;subtitle:string;icon:ReactNode;children:ReactNode;close:()=>void;dismissible?:boolean}) {
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{dialog.current?.showModal();},[]);
-  return <dialog ref={dialog} className="modal" onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===e.currentTarget)close();}} aria-labelledby="dialog-title"><div className="modal-inner"><button className="close-button" aria-label="Close dialog" onClick={close}><X size={19}/></button><div className="modal-icon">{icon}</div><h2 id="dialog-title">{title}</h2><p>{subtitle}</p>{children}</div></dialog>;
+  return <dialog ref={dialog} className="modal" onCancel={e=>{e.preventDefault();if(dismissible)close();}} onClick={e=>{if(dismissible&&e.target===e.currentTarget)close();}} aria-labelledby="dialog-title"><div className="modal-inner">{dismissible&&<button className="close-button" aria-label="Close dialog" onClick={close}><X size={19}/></button>}<div className="modal-icon">{icon}</div><h2 id="dialog-title">{title}</h2><p>{subtitle}</p>{children}</div></dialog>;
 }
 
-export function ProfileModal({value,save,close}:{value:Profile;save:(p:Profile)=>void;close:()=>void}) {
+export function ProfileModal({value,save,close,joining=false,inviteHost,inviteRoomTitle}:{value:Profile;save:(p:Profile)=>void;close:()=>void;joining?:boolean;inviteHost?:string;inviteRoomTitle?:string}) {
   const [profile,setProfile]=useState(value);
-  return <Modal title="Edit your profile" subtitle="Make yourself at home in Orbit." icon={<Settings2 size={22}/>} close={close}>
-    <form className="profile-form" onSubmit={e=>{e.preventDefault();if(profile.name.trim()&&profile.role.trim())save({...profile,name:profile.name.trim(),role:profile.role.trim()});}}>
-      <div className="profile-preview"><AvatarIcon person={profile} status/><div><strong>{profile.name||'Your name'}</strong><small>{profile.status}</small></div></div>
-      <div className="form-grid"><label>Display name<input required maxLength={32} value={profile.name} onChange={e=>setProfile({...profile,name:e.target.value})}/></label><label>Role<input required maxLength={46} value={profile.role} onChange={e=>setProfile({...profile,role:e.target.value})}/></label></div>
+  const joinSubtitle = inviteHost
+    ? `${inviteHost} invited you to ${inviteRoomTitle || 'their room'}. Enter your name to continue to the lobby.`
+    : inviteRoomTitle
+      ? `You’re invited to ${inviteRoomTitle}. Enter your name to continue to the lobby.`
+      : 'Enter your name to continue to the Orbit lobby.';
+  return <Modal title={joining?'Welcome to Orbit':'Edit your profile'} subtitle={joining?joinSubtitle:'Make yourself at home in Orbit.'} icon={<Settings2 size={22}/>} close={close} dismissible={!joining}>
+    <form className="profile-form" onSubmit={e=>{e.preventDefault();const name=profile.name.trim();if(name)save({...profile,name,role:profile.role.trim()});}}>
+      <div className="profile-preview"><AvatarIcon person={profile} status/><div><strong>{profile.name.trim()||'Your name'}</strong><small>{profile.role.trim()||profile.status}</small></div></div>
+      <div className="form-grid"><label>Display name<input autoFocus={joining} required maxLength={32} placeholder="Your name" value={profile.name} onChange={e=>setProfile({...profile,name:e.target.value})}/></label><label>Role (optional)<input maxLength={46} placeholder="e.g. Designer, Engineer" value={profile.role} onChange={e=>setProfile({...profile,role:e.target.value})}/></label></div>
       <label>Status<select value={profile.status} onChange={e=>setProfile({...profile,status:e.target.value})}>{statuses.map(s=><option key={s}>{s}</option>)}</select></label>
       <fieldset><legend>Avatar color</legend><div className="swatches">{colors.map(color=><button key={color} type="button" aria-label={`Color ${color}`} aria-pressed={profile.color===color} style={{background:color}} onClick={()=>setProfile({...profile,color})}/>)}</div></fieldset>
       <fieldset><legend>Avatar emoji</legend><div className="emoji-pick">{emojis.map(emoji=><button key={emoji} type="button" aria-pressed={profile.emoji===emoji} onClick={()=>setProfile({...profile,emoji})}>{emoji}</button>)}</div></fieldset>
-      <button className="primary-button" type="submit">Save profile</button>
+      <button className="primary-button" type="submit" disabled={!profile.name.trim()}>{joining?'Continue to lobby':'Save profile'}</button>
     </form>
   </Modal>;
 }
@@ -44,13 +50,69 @@ export function ProfileModal({value,save,close}:{value:Profile;save:(p:Profile)=
 export function CloudModal({mode,close}:{mode:string;close:()=>void}){
   return <Modal title="Cloudflare Ready" subtitle="Deploy Orbit to Cloudflare Workers to bring your whole team into the same space." icon={<Cloud size={23}/>} close={close}>
     <div className="deploy-summary"><div><Radio size={16}/><strong>Connection mode</strong><span>{mode==='live'?'Live WebSocket':mode==='connecting'?'Connecting…':'Local preview'}</span></div><div><Zap size={16}/><strong>Durable Object</strong><code>OFFICE_ROOM → OfficeRoom</code></div><div><Code2 size={16}/><strong>Static assets</strong><code>./dist → ASSETS</code></div></div>
-    <p>{mode==='live'?'Your room is connected. Presence, chat and reactions sync in real time.':'The demo works without a Worker. Deploy to synchronize presence, chat and reactions across browsers.'}</p>
+    <p>{mode==='live'?'Your room is connected. Presence, chat and reactions sync in real time.':'Deploy to Cloudflare Workers to synchronize presence, chat and reactions across browsers.'}</p>
     <pre className="deploy-code">npm run build{'\n'}npx wrangler login{'\n'}npm run deploy</pre>
   </Modal>;
 }
 
-export function InviteModal({url,copy,close}:{url:string;copy:()=>void;close:()=>void}){
-  return <Modal title="Invite a teammate" subtitle="Send this link to someone you’d like in your office. Live multiplayer requires a running Worker." icon={<Link2 size={23}/>} close={close}><div className="invite-form"><input value={url} readOnly aria-label="Office invitation link" onFocus={e=>e.target.select()}/><button className="primary-button" onClick={copy}><Copy size={16}/> Copy link</button></div></Modal>;
+export function InviteModal({url,copy,close,roomTitle}:{url:string;copy:()=>void;close:()=>void;roomTitle?:string}){
+  return <Modal title={roomTitle?`Invite to ${roomTitle}`:'Invite a teammate'} subtitle="Anyone who opens this link lands in the lobby, where they can preview your room and step inside." icon={<Link2 size={23}/>} close={close}><div className="invite-form"><input value={url} readOnly aria-label="Office invitation link" onFocus={e=>e.target.select()}/><button className="primary-button" onClick={copy}><Copy size={16}/> Copy link</button></div></Modal>;
+}
+
+const installSteps:Record<InstallPlatform,{heading:string;steps:string[];note?:string}>={
+  'ios-safari':{
+    heading:'Install on iPhone or iPad',
+    steps:['Tap the Share button in Safari’s toolbar.','Scroll down and tap “Add to Home Screen”, then tap “Add”.'],
+  },
+  'ios-other':{
+    heading:'Install on iPhone or iPad',
+    steps:['Tap the Share button in your browser’s toolbar.','Tap “Add to Home Screen”, then tap “Add”.'],
+    note:'If you don’t see “Add to Home Screen”, open Orbit in Safari and repeat the steps above.',
+  },
+  'macos-safari':{
+    heading:'Install on macOS Safari',
+    steps:['In Safari’s menu bar, choose File → “Add to Dock…” (or click the Share button).','Click “Add” to keep Orbit in your Dock as its own window.'],
+  },
+  'chromium-android':{
+    heading:'Install on Android',
+    steps:['Tap your browser’s menu button (⋮) in the top-right corner.','Tap “Install app” or “Add to Home screen”, then confirm.'],
+  },
+  'chromium-desktop':{
+    heading:'Install on Desktop',
+    steps:['Open your browser menu (⋮ or ⋯) and choose “Cast, save, and share” → “Install Orbit…” (or “Apps” → “Install Orbit” in Edge).','Confirm “Install” to open Orbit in its own standalone window.'],
+    note:'Already installed? Launch Orbit from your apps/dock, or use the “Open in app” icon in your browser’s address bar.',
+  },
+  'firefox-android':{
+    heading:'Install on Firefox for Android',
+    steps:['Tap the menu button (⋮) in Firefox.','Tap “Install” (or “Add app to Home screen”).'],
+  },
+  'firefox-desktop':{
+    heading:'Install on Desktop',
+    steps:['Desktop Firefox doesn’t support one-click web app installation natively.','Open Orbit in Chrome, Edge, or Safari (macOS) to install it as a standalone app.'],
+  },
+  other:{
+    heading:'Install Orbit',
+    steps:['Open your browser menu and look for “Install app”, “Add to Dock”, or “Add to Home Screen”.','Confirm to launch Orbit in its own window.'],
+  },
+};
+
+export function InstallModal({canPrompt,platform,onInstall,close}:{canPrompt:boolean;platform:InstallPlatform;onInstall:()=>void;close:()=>void}){
+  const guide=installSteps[platform];
+  return <Modal title="Install Orbit" subtitle="Launch Orbit in its own window right from your dock, taskbar, or home screen." icon={<Download size={22}/>} close={close}>
+    {canPrompt?(
+      <div className="install-modal-actions">
+        <button className="primary-button" onClick={onInstall}><Download size={16}/> Install Orbit now</button>
+      </div>
+    ):(
+      <>
+        <div className="install-steps">
+          <strong>{guide.heading}</strong>
+          <ol>{guide.steps.map((step,i)=><li key={i}><span>{i+1}</span><p>{step}</p></li>)}</ol>
+        </div>
+        {guide.note&&<p className="install-note">{guide.note}</p>}
+      </>
+    )}
+  </Modal>;
 }
 
 export function Chat({messages,send,close,localId}:{messages:ChatMessage[];send:(text:string,scope:'room'|'nearby')=>void;close:()=>void;localId:string}) {

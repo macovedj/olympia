@@ -1,4 +1,4 @@
-import { AudioLines, CircleHelp, LockKeyhole, Maximize, Maximize2, Mic, MicOff, Radio, Sparkles, Users, Volume2, X } from 'lucide-react';
+import { AudioLines, CircleHelp, LockKeyhole, Maximize, Maximize2, Mic, MicOff, Radio, Users, Volume2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { acoustic, floors, signal, type Avatar } from './model';
@@ -53,7 +53,7 @@ export function ExpandableVideo({stream,title,subtitle}:{stream:MediaStream;titl
   </>;
 }
 
-export function People({local,peers,allRoomPeers=[],onMove,onWalkTo,demo,onDemo,streams,localStream,peerStates={},hasTurn=false}:{local:Avatar;peers:Avatar[];allRoomPeers?:Avatar[];onMove:(x:number,y:number)=>void;onWalkTo?:(person:Avatar)=>void;demo:boolean;onDemo:()=>void;streams:Record<string,MediaStream>;localStream:MediaStream|null;peerStates?:Record<string,PeerConnState>;hasTurn?:boolean}) {
+export function People({local,peers,allRoomPeers=[],onMove,onWalkTo,streams,localStream,peerStates={},hasTurn=false}:{local:Avatar;peers:Avatar[];allRoomPeers?:Avatar[];onMove:(x:number,y:number)=>void;onWalkTo?:(person:Avatar)=>void;streams:Record<string,MediaStream>;localStream:MediaStream|null;peerStates?:Record<string,PeerConnState>;hasTurn?:boolean}) {
   const [audioBlocked,setAudioBlocked]=useState(false);
   const [audioRetryTick,setAudioRetryTick]=useState(0);
   const handleAudioBlocked=useCallback(()=>{setAudioBlocked(true);},[]);
@@ -72,8 +72,7 @@ export function People({local,peers,allRoomPeers=[],onMove,onWalkTo,demo,onDemo,
   return <aside className="sidebar">
     <section className="team-panel panel">
       <div className="panel-header"><div className="panel-icon"><Users size={17}/></div><h2>People</h2><span className="online-count"><i/>{peers.length+offFloorPeers.length+1} online</span></div>
-      <div className="people-list">{listPeople.map(person=>{const self=person.id===local.id, offFloor=person.floor!==local.floor;return <button className="person-row" key={person.id} title={self?person.status:offFloor?`Go to ${floors[person.floor].name} · ${person.name}`:`Walk to ${person.name}`} onClick={()=>{if(self)return;if(onWalkTo)onWalkTo(person);else onMove(person.x,person.y);}} disabled={self}><AvatarIcon person={person} status/><span className="person-info"><strong>{person.name} {self&&<em>You</em>}</strong><small>{offFloor?`${floors[person.floor].name} · ${person.role}`:person.role}</small></span>{person.mic?<Mic size={15} className={signal(local,person)>0?'mic-live':''}/>:<MicOff size={15}/>}</button>;})}</div>
-      <div className="demo-control"><div className="demo-icon"><Sparkles size={15}/></div><div><strong>Demo Teammates</strong><small>Simulated coworkers</small></div><button type="button" role="switch" className="switch" aria-label="Demo Teammates" aria-checked={demo} onClick={onDemo}><span/></button></div>
+      <div className="people-list">{listPeople.map(person=>{const self=person.id===local.id, offFloor=person.floor!==local.floor, sub=offFloor?(person.role?`${floors[person.floor].name} · ${person.role}`:floors[person.floor].name):(person.role||person.status);return <button className="person-row" key={person.id} title={self?person.status:offFloor?`Go to ${floors[person.floor].name} · ${person.name}`:`Walk to ${person.name}`} onClick={()=>{if(self)return;if(onWalkTo)onWalkTo(person);else onMove(person.x,person.y);}} disabled={self}><AvatarIcon person={person} status/><span className="person-info"><strong>{person.name||'Guest'} {self&&<em>You</em>}</strong><small>{sub}</small></span>{person.mic?<Mic size={15} className={signal(local,person)>0?'mic-live':''}/>:<MicOff size={15}/>}</button>;})}</div>
     </section>
     <section className="near-panel panel">
       <div className="panel-header"><div className="panel-icon violet"><Radio size={17}/></div><h2>Nearby audio</h2><span className="near-count">{connected.length}</span></div>
@@ -88,7 +87,7 @@ export function People({local,peers,allRoomPeers=[],onMove,onWalkTo,demo,onDemo,
             {streams[person.id]&&(person.camera||person.sharing)&&<div className="peer-video"><ExpandableVideo stream={streams[person.id]} title={person.name} subtitle={person.sharing?'Sharing screen':'Camera'}/></div>}
             {streams[person.id]&&<MediaElement stream={streams[person.id]} volume={volume/100} onAutoplayBlocked={handleAudioBlocked} retryTick={audioRetryTick}/>}
             <div className="peer-line"><AvatarIcon person={person}/><strong>{person.name.split(' ')[0]}</strong><AudioLines size={15}/><span>{volume}%</span></div><div className="volume-track"><span style={{width:`${volume}%`}}/></div>
-            {!person.demo&&<div className="peer-meta"><span className={`conn-badge ${rawState}`}>{connLabel}</span></div>}
+            <div className="peer-meta"><span className={`conn-badge ${rawState}`}>{connLabel}</span></div>
           </div>;
         })}
         {localStream&&(local.camera||local.sharing)&&<div className="peer-card"><div className="peer-video"><ExpandableVideo stream={localStream} title="You" subtitle={local.sharing?'Your screen':'Your camera'}/></div><div className="local-label">Your {local.sharing?'screen':'camera'}</div></div>}

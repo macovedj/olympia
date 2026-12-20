@@ -14,6 +14,12 @@ type ClientSession = {
   avatar?: Avatar;
 };
 
+type RoomMeta = {
+  title?: string;
+  hostName?: string;
+  createdAt?: number;
+};
+
 type IceServer = {
   urls: string | string[];
   username?: string;
@@ -79,12 +85,12 @@ function validateAvatar(value: unknown): Avatar | null {
 
   const id = asSafeString(value.id, 64);
   const name = asSafeString(value.name, 80);
-  const role = asSafeString(value.role, 80);
+  const role = typeof value.role === 'string' && value.role.trim().length <= 80 ? value.role.trim() : null;
   const color = asSafeString(value.color, 40);
   const emoji = asSafeString(value.emoji, 24);
   const status = asSafeString(value.status, 120);
 
-  if (!id || !name || !role || !color || !emoji || !status) return null;
+  if (!id || !name || role === null || !color || !emoji || !status) return null;
   if (!isFiniteNumber(value.x) || !isFiniteNumber(value.y)) return null;
   if (!isFloor(value.floor)) return null;
   if (typeof value.mic !== 'boolean') return null;
@@ -105,10 +111,6 @@ function validateAvatar(value: unknown): Avatar | null {
     camera: value.camera,
     sharing: value.sharing,
   };
-
-  if (typeof value.demo === 'boolean') {
-    avatar.demo = value.demo;
-  }
 
   return avatar;
 }
@@ -174,12 +176,18 @@ async function getRtcConfig(env: Env): Promise<{ iceServers: IceServer[]; hasTur
 }
 
 export class OfficeRoom {
+  private readonly state: DurableObjectState;
+  private readonly env: Env;
   private readonly sessions = new Map<WebSocket, ClientSession>();
   private readonly peersById = new Map<string, WebSocket>();
   private readonly reactions: Record<string, Reaction> = {};
   private readonly messages: ChatMessage[] = [];
+  private meta: RoomMeta = {};
+  private metaLoaded = false;
 
-  constructor(private readonly state: DurableObjectState, private readonly env: Env) {
+  constructor(state: DurableObjectState, env: Env) {
+    this.state = state;
+    this.env = env;
     for (const ws of this.state.getWebSockets()) {
       const attachment = ws.deserializeAttachment() as ClientAttachment | null;
       const session: ClientSession = {
@@ -193,6 +201,64 @@ export class OfficeRoom {
     }
   }
 
+  private async loadMeta(): Promise<RoomMeta> {
+    if (this.metaLoaded) return this.meta;
+    this.metaLoaded = true;
+    try {
+      const stored = await this.state.storage.get<RoomMeta>('meta');
+      if (stored && isRecord(stored)) {
+        this.meta = stored;
+      }
+    } catch {
+      // storage unavailable
+    }
+    return this.meta;
+  }
+
+  private async saveMeta(patch: RoomMeta): Promise<RoomMeta> {
+    await this.loadMeta();
+    const next: RoomMeta = { ...this.meta };
+    if (typeof patch.title === 'string') {
+      const title = asSafeString(patch.title, 80);
+      if (title) next.title = title;
+    }
+    if (typeof patch.hostName === 'string') {
+      const hostName = asSafeString(patch.hostName, 80);
+      if (hostName) next.hostName = hostName;
+    }
+    if (!next.createdAt) {
+      next.createdAt = Date.now();
+    }
+    this.meta = next;
+    try {
+      await this.state.storage.put('meta', next);
+    } catch {
+      // storage unavailable
+    }
+    return next;
+  }
+
+  private roomInfoPayload(room: string, meta: RoomMeta) {
+    const peers = this.currentPeers().map((p) => ({
+      id: p.id,
+      name: p.name,
+      role: p.role,
+      color: p.color,
+      emoji: p.emoji,
+      status: p.status,
+      floor: p.floor,
+    }));
+    return {
+      ok: true,
+      room,
+      title: meta.title,
+      hostName: meta.hostName ?? peers[0]?.name,
+      count: peers.length,
+      peers,
+      time: Date.now(),
+    };
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -202,6 +268,33 @@ export class OfficeRoom {
         roomPeers: this.peersById.size,
         sockets: this.sessions.size,
         time: Date.now(),
+      });
+    }
+
+    if (url.pathname.endsWith('/info')) {
+      const room = url.searchParams.get('room') ?? '';
+      if (request.method === 'POST') {
+        let body: unknown = null;
+        try {
+          body = await request.json();
+        } catch {
+          return json({ ok: false, error: 'invalid_json' }, { status: 400 });
+        }
+        const patch: RoomMeta = isRecord(body)
+          ? {
+              title: typeof body.title === 'string' ? body.title : undefined,
+              hostName: typeof body.hostName === 'string' ? body.hostName : undefined,
+            }
+          : {};
+        const meta = await this.saveMeta(patch);
+        return json(this.roomInfoPayload(room, meta), {
+          headers: { 'cache-control': 'no-store' },
+        });
+      }
+
+      const meta = await this.loadMeta();
+      return json(this.roomInfoPayload(room, meta), {
+        headers: { 'cache-control': 'no-store' },
       });
     }
 
@@ -479,9 +572,23 @@ export default {
       });
     }
 
-    const match = url.pathname.match(/^\/room\/([a-zA-Z0-9_-]{1,64})\/(ws|health)$/);
+    const match = url.pathname.match(/^\/room\/([a-zA-Z0-9_-]{1,64})\/(ws|health|info)$/);
     if (!match) {
-      return env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      if (url.pathname === '/sw.js' || url.pathname === '/manifest.webmanifest') {
+        const headers = new Headers(assetRes.headers);
+        if (url.pathname === '/sw.js') {
+          headers.set('cache-control', 'no-cache');
+        } else {
+          headers.set('content-type', 'application/manifest+json; charset=utf-8');
+        }
+        return new Response(assetRes.body, {
+          status: assetRes.status,
+          statusText: assetRes.statusText,
+          headers,
+        });
+      }
+      return assetRes;
     }
 
     const room = match[1];
@@ -496,6 +603,19 @@ export default {
 
     if (endpoint === 'health') {
       return stub.fetch(new Request('https://room.internal/health', { method: 'GET' }));
+    }
+
+    if (endpoint === 'info') {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        return new Response('Method not allowed', { status: 405 });
+      }
+      return stub.fetch(
+        new Request(`https://room.internal/info?room=${encodeURIComponent(room)}`, {
+          method: request.method,
+          headers: request.method === 'POST' ? { 'content-type': 'application/json' } : undefined,
+          body: request.method === 'POST' ? request.body : undefined,
+        })
+      );
     }
 
     if (request.headers.get('Upgrade') !== 'websocket') {

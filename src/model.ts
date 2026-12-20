@@ -1,6 +1,6 @@
 export type Floor = 'office' | 'rooftop' | 'hall';
 export type Profile = { name: string; role: string; color: string; emoji: string; status: string };
-export type Avatar = Profile & { id: string; x: number; y: number; floor: Floor; mic: boolean; camera: boolean; sharing: boolean; demo?: boolean };
+export type Avatar = Profile & { id: string; x: number; y: number; floor: Floor; mic: boolean; camera: boolean; sharing: boolean };
 export type ChatMessage = { id: string; sender: string; name: string; text: string; scope: 'room' | 'nearby'; floor: Floor; time: number };
 export const WIDTH = 1000, HEIGHT = 620, RADIUS = 150;
 export const floors: Record<Floor, {name:string; description:string}> = {
@@ -12,7 +12,7 @@ export const statuses = ['Available','Heads Down','In Meeting','Coffee Break'];
 export const colors = ['#aa8cf4','#f6ae7b','#79d6ba','#ef92b6','#7ebafa','#f3d077'];
 export const emojis = ['🧑‍🚀','🦊','🐱','🐼','🐸','🤖','🦄','🐻','🐙'];
 export const reactionOptions = ['👋','🎉','❤️','💡','😂'];
-export const defaultProfile: Profile = {name:'Alex Morgan',role:'Product Designer',color:colors[0],emoji:'🧑‍🚀',status:'Available'};
+export const defaultProfile: Profile = {name:'',role:'',color:colors[0],emoji:'🧑‍🚀',status:'Available'};
 export const zones = [
   {id:'lounge', name:'Lounge', x:48,y:64,w:405,h:224, fill:'#435747', edge:'#697b5b', accent:'#cee1a9', pattern:'boards', private:false},
   {id:'meeting', name:'Meeting Room', x:547,y:64,w:405,h:224, fill:'#45455e', edge:'#6e668d', accent:'#d3c4fb', pattern:'boards', private:true},
@@ -30,39 +30,72 @@ export function signal(a:Avatar,b:Avatar) {
   return Math.max(0, Math.round((1 - Math.hypot(a.x-b.x,a.y-b.y)/RADIUS)*100));
 }
 export const startPoint = {x:470,y:306};
-export const demoPeople: Avatar[] = [
-  {id:'mia',name:'Mia Chen',role:'Design Lead',color:'#f1ba94',emoji:'👩🏻‍🎨',status:'Available',x:376,y:257,floor:'office',mic:true,camera:false,sharing:false,demo:true},
-  {id:'jordan',name:'Jordan Lee',role:'Engineering',color:'#99c3fa',emoji:'👨🏽‍💻',status:'In Meeting',x:784,y:228,floor:'office',mic:false,camera:false,sharing:false,demo:true},
-  {id:'priya',name:'Priya Patel',role:'Product Manager',color:'#9edbc2',emoji:'👩🏽‍💼',status:'Available',x:543,y:324,floor:'office',mic:true,camera:false,sharing:false,demo:true},
-  {id:'sam',name:'Sam Rivera',role:'Developer',color:'#e9a8cb',emoji:'🧑🏼‍💻',status:'Heads Down',x:212,y:476,floor:'office',mic:false,camera:false,sharing:false,demo:true},
-];
-const paths = [
-  [[376,257],[420,255],[445,274],[483,313],[445,311],[389,278]],
-  [[784,228],[818,235],[831,250],[769,250],[720,250],[695,228]],
-  [[543,324],[568,367],[676,367],[672,399],[634,372],[572,350]],
-  [[212,476],[205,519],[259,520],[287,483],[285,519],[222,523]],
-];
-export function demoAt(seconds:number,floor:Floor):Avatar[] {
-  return demoPeople.map((person,i) => {
-    const route = paths[i], phase = (seconds/(6+i)) % route.length;
-    const p = Math.floor(phase), t = phase-p, smooth = t*t*(3-2*t);
-    const a=route[p], b=route[(p+1)%route.length];
-    return {...person,floor,x:a[0]+(b[0]-a[0])*smooth,y:a[1]+(b[1]-a[1])*smooth};
-  });
-}
 
-const guestNames = ['Alex', 'Jordan', 'Taylor', 'Morgan', 'Casey', 'Riley', 'Avery', 'Quinn', 'Skyler', 'Rowan', 'Kai', 'Sage'];
-const guestRoles = ['Product Designer', 'Frontend Engineer', 'Systems Architect', 'Creative Technologist', 'Design Engineer', 'Platform Lead'];
-export function createInitialProfile(): Profile {
-  const name = guestNames[Math.floor(Math.random() * guestNames.length)] + ' ' + (10 + Math.floor(Math.random() * 90));
-  const role = guestRoles[Math.floor(Math.random() * guestRoles.length)];
-  const color = colors[Math.floor(Math.random() * colors.length)];
-  const emoji = emojis[Math.floor(Math.random() * emojis.length)];
-  return { name, role, color, emoji, status: 'Available' };
-}
 export function randomStartPoint(): { x: number; y: number } {
   return {
     x: Math.round(startPoint.x + (Math.random() * 110 - 55)),
     y: Math.round(startPoint.y + (Math.random() * 70 - 35)),
   };
+}
+
+export type RoomInfo = {
+  id: string;
+  title: string;
+  hostName: string;
+  floor: Floor;
+  isMine?: boolean;
+};
+
+export type LiveRoomPeer = {
+  id: string;
+  name: string;
+  role: string;
+  color: string;
+  emoji: string;
+  status: string;
+  floor: Floor;
+};
+
+export type LiveRoomStatus = {
+  ok: boolean;
+  room: string;
+  title?: string;
+  hostName?: string;
+  count: number;
+  peers: LiveRoomPeer[];
+  offline?: boolean;
+};
+
+export function sanitizeRoomId(raw: string): string {
+  return raw.trim().replace(/[^a-zA-Z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 64);
+}
+
+export function createRoomSlug(title: string): string {
+  const base = title
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 42) || 'office';
+  const suffix = Math.random().toString(36).slice(2, 6);
+  return `${base}-${suffix}`;
+}
+
+export function formatRoomTitle(roomId: string, hostName?: string): string {
+  if (hostName) return `${hostName}'s Room`;
+  const cleaned = roomId.replace(/-[a-z0-9]{4}$/i, '').replace(/[-_]+/g, ' ').trim();
+  if (!cleaned) return 'Orbit Room';
+  return cleaned.replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export function buildInviteUrl(
+  room: { id: string; title?: string; hostName?: string; floor?: Floor },
+  origin: string,
+): string {
+  const url = new URL('/', origin);
+  url.searchParams.set('room', room.id);
+  if (room.floor && room.floor !== 'office') url.searchParams.set('floor', room.floor);
+  if (room.hostName?.trim()) url.searchParams.set('host', room.hostName.trim());
+  if (room.title?.trim()) url.searchParams.set('title', room.title.trim());
+  return url.href;
 }

@@ -3,10 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#11121a" />
+    <meta name="theme-color" content="#151620" />
     <meta name="description" content="Orbit is your team's spatial virtual office." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Orbit" />
     <title>Orbit — Your virtual office</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/orbit.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   </head>
-  <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
+  <body><script>window.__orbitInstallPrompt=null;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__orbitInstallPrompt=e;});</script><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>

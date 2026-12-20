@@ -1,106 +1,878 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUpRight, Building2, Check, ChevronDown, Cloud, Layers3, MapPin, Presentation, Sun, Wifi, Zap } from 'lucide-react';
-import { Chat, CloudModal, Dock, InviteModal, ProfileModal } from './Controls';
+import { ArrowLeft, ArrowUpRight, Building2, Check, ChevronDown, Cloud, DoorOpen, Download, Layers3, MapPin, Presentation, Sun, Wifi, Zap } from 'lucide-react';
+import { Chat, CloudModal, Dock, InstallModal, InviteModal, ProfileModal } from './Controls';
+import { Lobby } from './Lobby';
 import { OfficeMap } from './OfficeMap';
 import { AvatarIcon, People } from './People';
-import { createInitialProfile, defaultProfile, demoAt, floors, HEIGHT, randomStartPoint, reactionOptions, signal, WIDTH, type Avatar, type ChatMessage, type Floor, type Profile } from './model';
+import {
+  buildInviteUrl,
+  colors,
+  createRoomSlug,
+  defaultProfile,
+  emojis,
+  floors,
+  formatRoomTitle,
+  HEIGHT,
+  randomStartPoint,
+  sanitizeRoomId,
+  WIDTH,
+  type Avatar,
+  type Floor,
+  type LiveRoomStatus,
+  type Profile,
+  type RoomInfo,
+} from './model';
+import { registerServiceWorker, useInstall } from './useInstall';
 import { useMedia } from './useMedia';
 import { useRoom } from './useRoom';
 import './index.css';
 
-const floorIcons={office:Building2,rooftop:Sun,hall:Presentation};
-const params=new URLSearchParams(location.search);
-const roomName=(params.get('room')||'orbit-office').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,64)||'orbit-office';
-const initialFloor=(Object.hasOwn(floors,params.get('floor')||'')?params.get('floor'):'office') as Floor;
-const id=globalThis.crypto?.randomUUID?.()??Math.random().toString(36).slice(2);
-const movementKeys = new Set(['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright']);
-const initialPoint=randomStartPoint();
-function loadProfile():Profile {try{const raw=localStorage.getItem('orbit-profile');if(raw)return {...defaultProfile,...JSON.parse(raw)};}catch{}const created=createInitialProfile();try{localStorage.setItem('orbit-profile',JSON.stringify(created));}catch{}return created;}
+registerServiceWorker();
 
-function App(){
-  const [profile,setProfile]=useState(loadProfile),[floor,setFloor]=useState<Floor>(initialFloor);
-  const [point,setPoint]=useState(initialPoint),[target,setTarget]=useState<{x:number;y:number}|null>(null);
-  const [demo,setDemo]=useState(true),[demoTime,setDemoTime]=useState(0),[toast,setToast]=useState('');
-  const [modal,setModal]=useState<'profile'|'cloud'|'invite'|null>(null),[floorMenu,setFloorMenu]=useState(false),[showChat,setShowChat]=useState(false);
-  const [demoMessages,setDemoMessages]=useState<ChatMessage[]>([]),[demoReactions,setDemoReactions]=useState<Record<string,{emoji:string;time:number}>>({});
-  const [mediaState,setMediaState]=useState({mic:false,camera:false,sharing:false});
-  const position=useRef(initialPoint), destination=useRef<{x:number;y:number}|null>(null), keys=useRef(new Set<string>()), toastTimer=useRef(0);
-  const menuRef=useRef<HTMLDivElement>(null);
-  const demoReply=useRef<ReturnType<typeof setTimeout>|null>(null), demoTouched=useRef(false);
-  const local=useMemo<Avatar>(()=>({...profile,...point,...mediaState,id,floor}),[profile,point,mediaState,floor]);
-  const room=useRoom(roomName,local);
-  const notify=useCallback((text:string)=>{setToast(text);window.clearTimeout(toastTimer.current);toastTimer.current=window.setTimeout(()=>setToast(''),3300);},[]);
-  const media=useMedia({local,peers:room.peers,sendSignal:room.sendSignal,subscribeSignal:room.subscribeSignal,notify});
-  useEffect(()=>setMediaState({mic:media.mic,camera:media.camera,sharing:media.sharing}),[media.mic,media.camera,media.sharing]);
-  useEffect(()=>{if(room.peers.length>0&&!demoTouched.current)setDemo(false);},[room.peers.length]);
-  const peers=useMemo(()=>[...room.peers.filter(p=>p.floor===floor),...(demo?demoAt(demoTime,floor):[])],[room.peers,floor,demo,demoTime]);
-  const move=useCallback((x:number,y:number)=>{const p={x:Math.min(WIDTH-27,Math.max(27,x)),y:Math.min(HEIGHT-37,Math.max(35,y))};destination.current=p;setTarget(p);},[]);
-  useEffect(()=>{
-    let t=0,frame=0;
-    const tick=(now:number)=>{
-      const step=Math.min(.035,(now-t)/1000)*170;t=now;
-      const k=keys.current,p=position.current;
-      let dx=Number(k.has('d')||k.has('arrowright'))-Number(k.has('a')||k.has('arrowleft'));
-      let dy=Number(k.has('s')||k.has('arrowdown'))-Number(k.has('w')||k.has('arrowup'));
-      if(dx||dy){if(destination.current){destination.current=null;setTarget(null);}}
-      else if(destination.current){dx=destination.current.x-p.x;dy=destination.current.y-p.y;}
-      const d=Math.hypot(dx,dy);
-      if(d){const scale=destination.current?Math.min(1,step/d):step/d;
-        const next={x:Math.min(WIDTH-27,Math.max(27,p.x+dx*scale)),y:Math.min(HEIGHT-37,Math.max(35,p.y+dy*scale))};
-        if(next.x!==p.x||next.y!==p.y){position.current=next;setPoint(next);}
-        if(destination.current&&d<=step){destination.current=null;setTarget(null);}
-      }else if(destination.current){destination.current=null;setTarget(null);}
-      frame=requestAnimationFrame(tick);
-    };frame=requestAnimationFrame(tick);
-    const down=(e:KeyboardEvent)=>{const key=e.key.toLowerCase();if(!movementKeys.has(key)||e.ctrlKey||e.metaKey||e.altKey||(e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable], dialog'))return;e.preventDefault();keys.current.add(key);};
-    const up=(e:KeyboardEvent)=>keys.current.delete(e.key.toLowerCase());
-    const blur=()=>keys.current.clear();
-    window.addEventListener('keydown',down);window.addEventListener('keyup',up);window.addEventListener('blur',blur);
-    return()=>{cancelAnimationFrame(frame);window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);};
-  },[]);
-  useEffect(()=>{if(!demo)return;const start=performance.now();const timer=window.setInterval(()=>setDemoTime((performance.now()-start)/1000),40);const reactTimer=window.setInterval(()=>{const people=demoAt(0,floor);const who=people[Math.floor(Math.random()*people.length)];setDemoReactions(old=>({...old,[who.id]:{emoji:reactionOptions[Math.floor(Math.random()*reactionOptions.length)],time:Date.now()}}));},13000);return()=>{clearInterval(timer);clearInterval(reactTimer);};},[demo,floor]);
-  useEffect(()=>{
-    const close=(e:PointerEvent)=>{if(!menuRef.current?.contains(e.target as Node))setFloorMenu(false);};
-    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){setFloorMenu(false);if(!document.querySelector('dialog[open]'))setShowChat(false);}};
-    window.addEventListener('pointerdown',close);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('pointerdown',close);window.removeEventListener('keydown',escape);};
-  },[]);
-  useEffect(()=>()=>{if(demoReply.current)clearTimeout(demoReply.current);window.clearTimeout(toastTimer.current);},[]);
-  const chooseFloor=(next:Floor)=>{setFloorMenu(false);if(next===floor)return;const entry=randomStartPoint();setFloor(next);setDemoTime(0);setPoint(entry);position.current=entry;destination.current=null;setTarget(null);};
-  const walkToPerson=useCallback((person:Avatar)=>{if(person.floor!==floor){setFloorMenu(false);const entry=randomStartPoint();setFloor(person.floor);setDemoTime(0);setPoint(entry);position.current=entry;}move(person.x,person.y);},[floor,move]);
-  const inviteUrl=new URL(location.pathname,location.origin);inviteUrl.searchParams.set('room',roomName);inviteUrl.searchParams.set('floor',floor);
-  const copy=async()=>{try{await navigator.clipboard.writeText(inviteUrl.href);notify('Invite link copied');setModal(null);}catch{notify('Select the link to copy it manually');}};
-  const react=(emoji:string)=>{room.react(emoji);if(demo){const peer=peers.find(p=>p.demo&&signal(local,p)>0);if(peer)setDemoReactions(old=>({...old,[peer.id]:{emoji:emoji==='👋'?'👋':'❤️',time:Date.now()+150}}));}};
-  const send=(text:string,scope:'room'|'nearby')=>{room.chat(text,scope);if(!demo||room.mode==='live')return;const peer=peers.find(p=>p.demo&&(scope==='room'||signal(local,p)>0));if(!peer)return;if(demoReply.current)clearTimeout(demoReply.current);demoReply.current=setTimeout(()=>setDemoMessages(prev=>[...prev.slice(-59),{id:`demo-${Date.now()}`,sender:peer.id,name:peer.name,text:scope==='nearby'?'Hey! I can hear you from here. 👋':'Hey, welcome to the office! 👋',time:Date.now(),scope,floor}]),950);};
-  const FloorIcon=floorIcons[floor];
-  return <>
-    <header className="topbar"><div className="topbar-inner">
-      <div className="brand"><img src="/orbit.svg" width="38" height="38" alt=""/><div><strong>orbit<span>.</span></strong><small>VIRTUAL OFFICE</small></div></div>
-      <div className="header-divider"/>
-      <div className="floor-control" ref={menuRef}><button className="floor-button" aria-haspopup="menu" aria-expanded={floorMenu} onClick={()=>setFloorMenu(!floorMenu)}><Layers3 size={17}/><span>{floors[floor].name}</span><ChevronDown size={14}/></button>
-        {floorMenu&&<div className="floor-menu" role="menu"><div>SWITCH FLOOR</div>{(Object.keys(floors) as Floor[]).map(f=>{const Icon=floorIcons[f];return <button key={f} role="menuitem" onClick={()=>chooseFloor(f)}><Icon size={16}/><span>{floors[f].name}</span>{f===floor&&<Check size={15}/>}</button>;})}</div>}
-      </div>
-      <div className="header-spacer"/>
-      <button className="cloud-button" onClick={()=>setModal('cloud')}><Cloud size={17}/><span>Cloudflare Ready</span><ArrowUpRight size={13}/></button>
-      <div className="header-divider right"/>
-      <button className="header-profile" aria-label="Open profile settings" onClick={()=>setModal('profile')}><AvatarIcon person={profile} status/><ChevronDown size={14}/></button>
-    </div></header>
-    <main className="workspace">
-      <div className="workspace-heading"><div><div className="eyebrow"><span/><FloorIcon size={13}/> YOUR WORKSPACE</div><h1>{floor==='office'?'The Main Office':floors[floor].name}</h1><p>{floors[floor].description}</p></div><button className={`mode-pill ${room.mode==='live'?'live':''}`} onClick={()=>setModal('cloud')}><span className="mode-dot"/>{room.mode==='live'?'Live room':room.mode==='connecting'?'Connecting…':'Preview mode'}</button></div>
-      <div className="workspace-grid">
-        <div className="left-column"><OfficeMap key={floor} local={local} peers={peers} streams={media.streams} reactions={{...room.reactions,...(demo?demoReactions:{})}} move={move} target={target}/>
-          <Dock {...media} onReact={react} chat={showChat} onChat={()=>setShowChat(s=>!s)} onProfile={()=>setModal('profile')} onInvite={()=>setModal('invite')}/>
-          {showChat&&<Chat messages={[...room.messages,...(demo?demoMessages:[])].filter(m=>m.floor===floor).sort((a,b)=>a.time-b.time)} send={send} close={()=>setShowChat(false)} localId={id}/>}
-        </div>
-        <People local={local} peers={peers} allRoomPeers={room.peers} onMove={move} onWalkTo={walkToPerson} demo={demo} onDemo={()=>{demoTouched.current=true;setDemo(!demo);setDemoTime(0);}} streams={media.streams} localStream={media.localStream} peerStates={media.peerStates} hasTurn={media.hasTurn}/>
-      </div>
-      <footer className="workspace-footer"><span><MapPin size={13}/> {floors[floor].name} <b>·</b> Orbit Workspace</span><span>{room.mode==='live'?<Wifi size={13}/>:<Zap size={13}/>} {room.mode==='live'?'Connected to Cloudflare':'Running in local preview'}</span></footer>
-    </main>
-    {modal==='profile'&&<ProfileModal value={profile} close={()=>setModal(null)} save={next=>{setProfile(next);try{localStorage.setItem('orbit-profile',JSON.stringify(next));}catch{/* storage not available */}setModal(null);notify('Profile updated');}}/>}
-    {modal==='cloud'&&<CloudModal mode={room.mode} close={()=>setModal(null)}/>}
-    {modal==='invite'&&<InviteModal url={inviteUrl.href} copy={()=>void copy()} close={()=>setModal(null)}/>}
-    {toast&&<div className="toast" role="status"><span/><div>{toast}</div></div>}
-  </>;
+const PROFILE_STORAGE_KEY = 'orbit-profile-v2';
+const ROOMS_STORAGE_KEY = 'orbit-rooms-v1';
+const floorIcons = { office: Building2, rooftop: Sun, hall: Presentation };
+const movementKeys = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowleft', 'arrowdown', 'arrowright']);
+const clientId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+
+function parseInitialInvite(): { invitedRoom: RoomInfo | null; defaultFloor: Floor } {
+  const params = new URLSearchParams(location.search);
+  const floorParam = (Object.hasOwn(floors, params.get('floor') || '') ? params.get('floor') : 'office') as Floor;
+  const rawRoom = params.get('room');
+  const roomId = rawRoom ? sanitizeRoomId(rawRoom) : '';
+  if (!roomId) {
+    return { invitedRoom: null, defaultFloor: floorParam };
+  }
+  const hostName = (params.get('host') || '').trim().slice(0, 64);
+  const title = (params.get('title') || '').trim().slice(0, 80) || formatRoomTitle(roomId, hostName);
+  return {
+    invitedRoom: {
+      id: roomId,
+      title,
+      hostName,
+      floor: floorParam,
+      isMine: false,
+    },
+    defaultFloor: floorParam,
+  };
 }
 
-createRoot(document.getElementById('root')!).render(<App/>);
+function loadSavedProfile(): Profile | null {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = { ...defaultProfile, ...JSON.parse(raw) } as Profile;
+    if (typeof parsed.name === 'string' && parsed.name.trim()) {
+      return { ...parsed, name: parsed.name.trim(), role: typeof parsed.role === 'string' ? parsed.role.trim() : '' };
+    }
+  } catch {}
+  return null;
+}
+
+function createBlankProfile(): Profile {
+  return {
+    ...defaultProfile,
+    color: colors[Math.floor(Math.random() * colors.length)],
+    emoji: emojis[Math.floor(Math.random() * emojis.length)],
+  };
+}
+
+function loadSavedRooms(): RoomInfo[] {
+  try {
+    const raw = localStorage.getItem(ROOMS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is RoomInfo => item && typeof item.id === 'string' && sanitizeRoomId(item.id).length > 0)
+      .map((item) => ({
+        id: sanitizeRoomId(item.id),
+        title: typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 80) : formatRoomTitle(item.id),
+        hostName: typeof item.hostName === 'string' ? item.hostName.trim().slice(0, 64) : '',
+        floor: (Object.hasOwn(floors, item.floor) ? item.floor : 'office') as Floor,
+        isMine: Boolean(item.isMine),
+      }))
+      .slice(0, 20);
+  } catch {
+    return [];
+  }
+}
+
+function persistRooms(rooms: RoomInfo[]): void {
+  try {
+    localStorage.setItem(ROOMS_STORAGE_KEY, JSON.stringify(rooms.slice(0, 20)));
+  } catch {}
+}
+
+function upsertRoom(list: RoomInfo[], room: RoomInfo): RoomInfo[] {
+  const existing = list.find((item) => item.id === room.id);
+  const merged: RoomInfo = {
+    ...room,
+    title: room.title || existing?.title || formatRoomTitle(room.id, room.hostName),
+    hostName: room.hostName || existing?.hostName || '',
+    isMine: Boolean(room.isMine || existing?.isMine),
+  };
+  return [merged, ...list.filter((item) => item.id !== room.id)].slice(0, 20);
+}
+
+async function fetchRoomInfo(roomId: string, signal?: AbortSignal): Promise<LiveRoomStatus> {
+  try {
+    const res = await fetch(`/room/${encodeURIComponent(roomId)}/info`, {
+      cache: 'no-store',
+      signal,
+    });
+    const contentType = res.headers.get('content-type') ?? '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as LiveRoomStatus;
+      if (data && data.ok) {
+        return {
+          ok: true,
+          room: roomId,
+          title: typeof data.title === 'string' ? data.title : undefined,
+          hostName: typeof data.hostName === 'string' ? data.hostName : undefined,
+          count: typeof data.count === 'number' ? data.count : Array.isArray(data.peers) ? data.peers.length : 0,
+          peers: Array.isArray(data.peers) ? data.peers : [],
+        };
+      }
+    }
+  } catch {
+    // offline or Vite dev preview
+  }
+  return { ok: false, room: roomId, count: 0, peers: [], offline: true };
+}
+
+async function registerRoomMeta(room: RoomInfo): Promise<void> {
+  try {
+    await fetch(`/room/${encodeURIComponent(room.id)}/info`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: room.title,
+        hostName: room.hostName,
+      }),
+    });
+  } catch {
+    // best-effort when running without Worker
+  }
+}
+
+type RoomWorkspaceProps = {
+  activeRoom: RoomInfo;
+  profile: Profile;
+  floor: Floor;
+  onChangeFloor: (next: Floor) => void;
+  onModeChange: (mode: 'preview' | 'connecting' | 'live') => void;
+  onOpenProfile: () => void;
+  onOpenCloud: () => void;
+  onOpenInvite: (url: string, title: string) => void;
+  onExitLobby: () => void;
+  notify: (text: string) => void;
+  pwaCanInstall: boolean;
+  onOpenInstall: () => void;
+};
+
+function RoomWorkspace({
+  activeRoom,
+  profile,
+  floor,
+  onChangeFloor,
+  onModeChange,
+  onOpenProfile,
+  onOpenCloud,
+  onOpenInvite,
+  onExitLobby,
+  notify,
+  pwaCanInstall,
+  onOpenInstall,
+}: RoomWorkspaceProps) {
+  const initialPoint = useMemo(() => randomStartPoint(), []);
+  const [point, setPoint] = useState(initialPoint);
+  const [target, setTarget] = useState<{ x: number; y: number } | null>(null);
+  const [showChat, setShowChat] = useState(false);
+  const [mediaState, setMediaState] = useState({ mic: false, camera: false, sharing: false });
+  const position = useRef(initialPoint);
+  const destination = useRef<{ x: number; y: number } | null>(null);
+  const keys = useRef(new Set<string>());
+
+  const local = useMemo<Avatar>(
+    () => ({ ...profile, ...point, ...mediaState, id: clientId, floor }),
+    [profile, point, mediaState, floor]
+  );
+  const room = useRoom(activeRoom.id, local);
+  const media = useMedia({
+    local,
+    peers: room.peers,
+    sendSignal: room.sendSignal,
+    subscribeSignal: room.subscribeSignal,
+    notify,
+  });
+
+  useEffect(() => {
+    onModeChange(room.mode);
+  }, [room.mode, onModeChange]);
+
+  useEffect(() => {
+    setMediaState({ mic: media.mic, camera: media.camera, sharing: media.sharing });
+  }, [media.mic, media.camera, media.sharing]);
+
+  const peers = useMemo(() => room.peers.filter((p) => p.floor === floor), [room.peers, floor]);
+
+  const move = useCallback((x: number, y: number) => {
+    const p = { x: Math.min(WIDTH - 27, Math.max(27, x)), y: Math.min(HEIGHT - 37, Math.max(35, y)) };
+    destination.current = p;
+    setTarget(p);
+  }, []);
+
+  useEffect(() => {
+    const entry = randomStartPoint();
+    setPoint(entry);
+    position.current = entry;
+    destination.current = null;
+    setTarget(null);
+  }, [floor]);
+
+  useEffect(() => {
+    let t = 0;
+    let frame = 0;
+    const tick = (now: number) => {
+      const step = Math.min(0.035, (now - t) / 1000) * 170;
+      t = now;
+      const k = keys.current;
+      const p = position.current;
+      let dx = Number(k.has('d') || k.has('arrowright')) - Number(k.has('a') || k.has('arrowleft'));
+      let dy = Number(k.has('s') || k.has('arrowdown')) - Number(k.has('w') || k.has('arrowup'));
+      if (dx || dy) {
+        if (destination.current) {
+          destination.current = null;
+          setTarget(null);
+        }
+      } else if (destination.current) {
+        dx = destination.current.x - p.x;
+        dy = destination.current.y - p.y;
+      }
+      const d = Math.hypot(dx, dy);
+      if (d) {
+        const scale = destination.current ? Math.min(1, step / d) : step / d;
+        const next = {
+          x: Math.min(WIDTH - 27, Math.max(27, p.x + dx * scale)),
+          y: Math.min(HEIGHT - 37, Math.max(35, p.y + dy * scale)),
+        };
+        if (next.x !== p.x || next.y !== p.y) {
+          position.current = next;
+          setPoint(next);
+        }
+        if (destination.current && d <= step) {
+          destination.current = null;
+          setTarget(null);
+        }
+      } else if (destination.current) {
+        destination.current = null;
+        setTarget(null);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    const down = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (
+        !movementKeys.has(key) ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        (e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable], dialog')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      keys.current.add(key);
+    };
+    const up = (e: KeyboardEvent) => keys.current.delete(e.key.toLowerCase());
+    const blur = () => keys.current.clear();
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setShowChat(false);
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    window.addEventListener('keydown', escape);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('keydown', escape);
+    };
+  }, []);
+
+  const walkToPerson = useCallback(
+    (person: Avatar) => {
+      if (person.floor !== floor) {
+        onChangeFloor(person.floor);
+      }
+      move(person.x, person.y);
+    },
+    [floor, move, onChangeFloor]
+  );
+
+  const inviteUrl = buildInviteUrl(
+    {
+      id: activeRoom.id,
+      title: activeRoom.title,
+      hostName: activeRoom.hostName || profile.name,
+      floor,
+    },
+    window.location.origin
+  );
+
+  const FloorIcon = floorIcons[floor];
+  const hostSubtitle = activeRoom.hostName
+    ? `Hosted by ${activeRoom.hostName} · ${floors[floor].name}`
+    : `${floors[floor].name} — ${floors[floor].description}`;
+
+  return (
+    <main className="workspace">
+      <div className="workspace-heading">
+        <div>
+          <div className="eyebrow">
+            <span />
+            <FloorIcon size={13} /> {activeRoom.isMine ? 'YOUR ROOM' : 'IN ROOM'} · {floors[floor].name.toUpperCase()}
+          </div>
+          <h1>{activeRoom.title}</h1>
+          <p>{hostSubtitle}</p>
+        </div>
+        <div className="workspace-heading-actions">
+          <button type="button" className="exit-room-pill" onClick={onExitLobby} title="Exit back to the lobby">
+            <ArrowLeft size={13} />
+            <span>Exit to lobby</span>
+          </button>
+          <button className={`mode-pill ${room.mode === 'live' ? 'live' : ''}`} onClick={onOpenCloud}>
+            <span className="mode-dot" />
+            {room.mode === 'live' ? 'Live room' : room.mode === 'connecting' ? 'Connecting…' : 'Preview mode'}
+          </button>
+        </div>
+      </div>
+
+      <div className="workspace-grid">
+        <div className="left-column">
+          <OfficeMap
+            key={`${activeRoom.id}-${floor}`}
+            local={local}
+            peers={peers}
+            streams={media.streams}
+            reactions={room.reactions}
+            move={move}
+            target={target}
+          />
+          <Dock
+            {...media}
+            onReact={(emoji) => room.react(emoji)}
+            chat={showChat}
+            onChat={() => setShowChat((s) => !s)}
+            onProfile={onOpenProfile}
+            onInvite={() => onOpenInvite(inviteUrl, activeRoom.title)}
+          />
+          {showChat && (
+            <Chat
+              messages={room.messages.filter((m) => m.floor === floor).sort((a, b) => a.time - b.time)}
+              send={(text, scope) => room.chat(text, scope)}
+              close={() => setShowChat(false)}
+              localId={clientId}
+            />
+          )}
+        </div>
+        <People
+          local={local}
+          peers={peers}
+          allRoomPeers={room.peers}
+          onMove={move}
+          onWalkTo={walkToPerson}
+          streams={media.streams}
+          localStream={media.localStream}
+          peerStates={media.peerStates}
+          hasTurn={media.hasTurn}
+        />
+      </div>
+
+      <footer className="workspace-footer">
+        <span>
+          <MapPin size={13} /> {activeRoom.title} <b>·</b> {floors[floor].name}
+        </span>
+        <span className="footer-meta">
+          {pwaCanInstall && (
+            <>
+              <button type="button" className="footer-install-link" onClick={onOpenInstall}>
+                <Download size={12} /> Install app
+              </button>
+              <b>·</b>
+            </>
+          )}
+          <span>
+            {room.mode === 'live' ? <Wifi size={13} /> : <Zap size={13} />}{' '}
+            {room.mode === 'live' ? 'Connected to Cloudflare' : 'Running in local preview'}
+          </span>
+        </span>
+      </footer>
+    </main>
+  );
+}
+
+function App() {
+  const initialInvite = useMemo(() => parseInitialInvite(), []);
+  const initialSavedProfile = useMemo(() => loadSavedProfile(), []);
+
+  const [profile, setProfile] = useState<Profile>(() => initialSavedProfile ?? createBlankProfile());
+  const [hasProfile, setHasProfile] = useState<boolean>(() => initialSavedProfile !== null);
+  const [invitedRoom] = useState<RoomInfo | null>(() => initialInvite.invitedRoom);
+  const [savedRooms, setSavedRooms] = useState<RoomInfo[]>(() => loadSavedRooms());
+  const [activeRoom, setActiveRoom] = useState<RoomInfo | null>(null);
+  const [floor, setFloor] = useState<Floor>(initialInvite.defaultFloor);
+  const [roomMode, setRoomMode] = useState<'preview' | 'connecting' | 'live'>('preview');
+
+  const [liveStatuses, setLiveStatuses] = useState<Record<string, LiveRoomStatus>>({});
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [toast, setToast] = useState('');
+  const [modal, setModal] = useState<'profile' | 'cloud' | 'invite' | 'install' | null>(null);
+  const [inviteDialog, setInviteDialog] = useState<{ url: string; title: string }>({ url: '', title: '' });
+  const [floorMenu, setFloorMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const toastTimer = useRef(0);
+
+  const notify = useCallback((text: string) => {
+    setToast(text);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 3300);
+  }, []);
+
+  const pwa = useInstall(notify);
+
+  const lobbyRoomIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (invitedRoom) ids.add(invitedRoom.id);
+    for (const r of savedRooms) ids.add(r.id);
+    return Array.from(ids);
+  }, [invitedRoom, savedRooms]);
+
+  const refreshLobbyStatuses = useCallback(async (signal?: AbortSignal) => {
+    if (lobbyRoomIds.length === 0) return;
+    setRefreshing(true);
+    try {
+      const results = await Promise.all(lobbyRoomIds.map((id) => fetchRoomInfo(id, signal)));
+      if (signal?.aborted) return;
+      setLiveStatuses((prev) => {
+        const next = { ...prev };
+        for (const info of results) {
+          next[info.room] = info;
+        }
+        return next;
+      });
+    } finally {
+      if (!signal?.aborted) setRefreshing(false);
+    }
+  }, [lobbyRoomIds]);
+
+  useEffect(() => {
+    if (activeRoom !== null || lobbyRoomIds.length === 0) return;
+    const controller = new AbortController();
+    void refreshLobbyStatuses(controller.signal);
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshLobbyStatuses();
+      }
+    }, 5000);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshLobbyStatuses();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [activeRoom, refreshLobbyStatuses]);
+
+  useEffect(() => {
+    const close = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setFloorMenu(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFloorMenu(false);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', escape);
+    };
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  const enterRoom = useCallback(
+    (room: RoomInfo) => {
+      setFloorMenu(false);
+      setFloor(room.floor);
+      setActiveRoom(room);
+      setSavedRooms((prev) => {
+        const next = upsertRoom(prev, room);
+        persistRooms(next);
+        return next;
+      });
+      if (room.isMine) {
+        void registerRoomMeta(room);
+      }
+      const nextUrl = buildInviteUrl(
+        {
+          id: room.id,
+          title: room.title,
+          hostName: room.hostName || (room.isMine ? profile.name : ''),
+          floor: room.floor,
+        },
+        window.location.origin
+      );
+      try {
+        window.history.replaceState(null, '', nextUrl);
+      } catch {}
+    },
+    [profile.name]
+  );
+
+  const exitToLobby = useCallback(() => {
+    setFloorMenu(false);
+    setActiveRoom(null);
+    setRoomMode('preview');
+    if (invitedRoom) {
+      const lobbyUrl = buildInviteUrl(invitedRoom, window.location.origin);
+      try {
+        window.history.replaceState(null, '', lobbyUrl);
+      } catch {}
+    } else {
+      try {
+        window.history.replaceState(null, '', '/');
+      } catch {}
+    }
+  }, [invitedRoom]);
+
+  const copyInviteForRoom = useCallback(
+    async (room: RoomInfo, customToast?: string) => {
+      const url = buildInviteUrl(
+        {
+          id: room.id,
+          title: room.title,
+          hostName: room.hostName || (room.isMine ? profile.name : ''),
+          floor: room.floor,
+        },
+        window.location.origin
+      );
+      try {
+        await navigator.clipboard.writeText(url);
+        notify(customToast || 'Invite link copied');
+      } catch {
+        setInviteDialog({ url, title: room.title });
+        setModal('invite');
+      }
+    },
+    [notify, profile.name]
+  );
+
+  const createOwnRoom = useCallback(
+    (title: string, startingFloor: Floor, action: 'enter' | 'copy') => {
+      const slug = createRoomSlug(title);
+      const room: RoomInfo = {
+        id: slug,
+        title,
+        hostName: profile.name.trim(),
+        floor: startingFloor,
+        isMine: true,
+      };
+      setSavedRooms((prev) => {
+        const next = upsertRoom(prev, room);
+        persistRooms(next);
+        return next;
+      });
+      void registerRoomMeta(room);
+
+      if (action === 'enter') {
+        enterRoom(room);
+        notify(`Created ${title}`);
+      } else {
+        void copyInviteForRoom(room, `Created ${title} — invite link copied`);
+      }
+    },
+    [copyInviteForRoom, enterRoom, notify, profile.name]
+  );
+
+  const removeSavedRoom = useCallback((roomId: string) => {
+    setSavedRooms((prev) => {
+      const next = prev.filter((item) => item.id !== roomId);
+      persistRooms(next);
+      return next;
+    });
+  }, []);
+
+  const chooseFloor = (next: Floor) => {
+    setFloorMenu(false);
+    if (next === floor) return;
+    setFloor(next);
+    if (activeRoom) {
+      const updated = { ...activeRoom, floor: next };
+      setActiveRoom(updated);
+      try {
+        window.history.replaceState(
+          null,
+          '',
+          buildInviteUrl(
+            {
+              id: updated.id,
+              title: updated.title,
+              hostName: updated.hostName || (updated.isMine ? profile.name : ''),
+              floor: next,
+            },
+            window.location.origin
+          )
+        );
+      } catch {}
+    }
+  };
+
+  const saveProfile = (next: Profile, isJoining: boolean) => {
+    setProfile(next);
+    try {
+      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    if (isJoining) {
+      setHasProfile(true);
+      notify(`Welcome, ${next.name}`);
+    } else {
+      setModal(null);
+      notify('Profile updated');
+    }
+  };
+
+  const copyModalInvite = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteDialog.url);
+      notify('Invite link copied');
+      setModal(null);
+    } catch {
+      notify('Select the link to copy it manually');
+    }
+  };
+
+  const openInstall = async () => {
+    if (pwa.canPrompt) {
+      const outcome = await pwa.install();
+      if (outcome === 'unavailable') setModal('install');
+      return;
+    }
+    setModal('install');
+  };
+
+  const invitedLive = invitedRoom ? liveStatuses[invitedRoom.id] : undefined;
+
+  return (
+    <>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            <img src="/orbit.svg" width="38" height="38" alt="" />
+            <div>
+              <strong>
+                orbit<span>.</span>
+              </strong>
+              <small>VIRTUAL OFFICE</small>
+            </div>
+          </div>
+          <div className="header-divider" />
+          {activeRoom ? (
+            <>
+              <button
+                type="button"
+                className="lobby-back-button"
+                onClick={exitToLobby}
+                title="Exit back to the lobby"
+              >
+                <ArrowLeft size={15} />
+                <span>Lobby</span>
+              </button>
+              <div className="floor-control" ref={menuRef}>
+                <button
+                  className="floor-button"
+                  aria-haspopup="menu"
+                  aria-expanded={floorMenu}
+                  onClick={() => setFloorMenu(!floorMenu)}
+                >
+                  <Layers3 size={17} />
+                  <span>{floors[floor].name}</span>
+                  <ChevronDown size={14} />
+                </button>
+                {floorMenu && (
+                  <div className="floor-menu" role="menu">
+                    <div>SWITCH FLOOR</div>
+                    {(Object.keys(floors) as Floor[]).map((f) => {
+                      const Icon = floorIcons[f];
+                      return (
+                        <button key={f} role="menuitem" onClick={() => chooseFloor(f)}>
+                          <Icon size={16} />
+                          <span>{floors[f].name}</span>
+                          {f === floor && <Check size={15} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="lobby-nav-pill">
+              <DoorOpen size={15} />
+              <span>Lobby</span>
+            </div>
+          )}
+          <div className="header-spacer" />
+          {pwa.canInstall && (
+            <button
+              className="install-button"
+              onClick={() => void openInstall()}
+              title="Install Orbit as an app"
+            >
+              <Download size={16} />
+              <span>Install app</span>
+            </button>
+          )}
+          <button
+            className="cloud-button"
+            aria-label="Cloudflare Ready"
+            title="Cloudflare Ready"
+            onClick={() => setModal('cloud')}
+          >
+            <Cloud size={17} />
+            <span>Cloudflare Ready</span>
+            <ArrowUpRight size={13} />
+          </button>
+          <div className="header-divider right" />
+          <button
+            className="header-profile"
+            aria-label="Open profile settings"
+            onClick={() => setModal('profile')}
+          >
+            <AvatarIcon person={profile} status />
+            <ChevronDown size={14} />
+          </button>
+        </div>
+      </header>
+
+      {activeRoom ? (
+        <RoomWorkspace
+          key={activeRoom.id}
+          activeRoom={activeRoom}
+          profile={profile}
+          floor={floor}
+          onChangeFloor={chooseFloor}
+          onModeChange={setRoomMode}
+          onOpenProfile={() => setModal('profile')}
+          onOpenCloud={() => setModal('cloud')}
+          onOpenInvite={(url, title) => {
+            setInviteDialog({ url, title });
+            setModal('invite');
+          }}
+          onExitLobby={exitToLobby}
+          notify={notify}
+          pwaCanInstall={pwa.canInstall}
+          onOpenInstall={() => void openInstall()}
+        />
+      ) : (
+        <>
+          <Lobby
+            profile={profile}
+            invitedRoom={invitedRoom}
+            defaultFloor={initialInvite.defaultFloor}
+            savedRooms={savedRooms}
+            liveStatuses={liveStatuses}
+            refreshing={refreshing}
+            onRefresh={() => void refreshLobbyStatuses()}
+            onEnterRoom={enterRoom}
+            onCreateRoom={createOwnRoom}
+            onCopyInvite={(room) => void copyInviteForRoom(room)}
+            onRemoveRoom={removeSavedRoom}
+          />
+          <footer className="workspace-footer lobby-footer">
+            <span>
+              <DoorOpen size={13} /> Orbit Lobby <b>·</b> {invitedRoom ? 'Join the invited room or create your own' : 'Create a room to get started'}
+            </span>
+            <span className="footer-meta">
+              {pwa.canInstall && (
+                <>
+                  <button
+                    type="button"
+                    className="footer-install-link"
+                    onClick={() => void openInstall()}
+                  >
+                    <Download size={12} /> Install app
+                  </button>
+                  <b>·</b>
+                </>
+              )}
+              <span>
+                <Wifi size={13} /> Live presence
+              </span>
+            </span>
+          </footer>
+        </>
+      )}
+
+      {!hasProfile && (
+        <ProfileModal
+          value={profile}
+          joining
+          inviteHost={invitedLive?.hostName || invitedRoom?.hostName}
+          inviteRoomTitle={invitedLive?.title || invitedRoom?.title}
+          close={() => {}}
+          save={(next) => saveProfile(next, true)}
+        />
+      )}
+      {hasProfile && modal === 'profile' && (
+        <ProfileModal
+          value={profile}
+          close={() => setModal(null)}
+          save={(next) => saveProfile(next, false)}
+        />
+      )}
+      {hasProfile && modal === 'cloud' && (
+        <CloudModal mode={activeRoom ? roomMode : 'live'} close={() => setModal(null)} />
+      )}
+      {hasProfile && modal === 'invite' && (
+        <InviteModal
+          url={inviteDialog.url}
+          roomTitle={inviteDialog.title}
+          copy={() => void copyModalInvite()}
+          close={() => setModal(null)}
+        />
+      )}
+      {hasProfile && modal === 'install' && (
+        <InstallModal
+          canPrompt={pwa.canPrompt}
+          platform={pwa.platform}
+          onInstall={() =>
+            void pwa.install().then((outcome) => {
+              if (outcome === 'accepted' || outcome === 'dismissed') setModal(null);
+            })
+          }
+          close={() => setModal(null)}
+        />
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          <span />
+          <div>{toast}</div>
+        </div>
+      )}
+    </>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<App />);
