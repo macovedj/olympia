@@ -84,7 +84,7 @@ export function createRoomSlug(title: string): string {
 export function formatRoomTitle(roomId: string, hostName?: string): string {
   if (hostName) return `${hostName}'s Room`;
   const cleaned = roomId.replace(/-[a-z0-9]{4}$/i, '').replace(/[-_]+/g, ' ').trim();
-  if (!cleaned) return 'Orbit Room';
+  if (!cleaned) return 'Olympia Room';
   return cleaned.replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 

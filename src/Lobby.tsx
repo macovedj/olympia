@@ -69,7 +69,7 @@ export function Lobby({
         <div>
           <div className="eyebrow">
             <span />
-            <DoorOpen size={13} /> ORBIT LOBBY
+            <DoorOpen size={13} /> OLYMPIA ACADEMY LOBBY
           </div>
           <h1>
             {invitedRoom
@@ -78,7 +78,7 @@ export function Lobby({
                 : 'You’re invited'
               : firstName
                 ? `Welcome, ${firstName}`
-                : 'Orbit Lobby'}
+                : 'Olympia Academy'}
           </h1>
           <p>
             {invitedRoom

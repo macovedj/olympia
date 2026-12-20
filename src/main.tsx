@@ -679,12 +679,12 @@ function App() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
-            <img src="/orbit.svg" width="38" height="38" alt="" />
+            <img src="/olympia.svg" width="38" height="38" alt="" />
             <div>
               <strong>
-                orbit<span>.</span>
+                olympia<span>.</span>
               </strong>
-              <small>VIRTUAL OFFICE</small>
+              <small>ACADEMY</small>
             </div>
           </div>
           <div className="header-divider" />
@@ -738,7 +738,7 @@ function App() {
             <button
               className="install-button"
               onClick={() => void openInstall()}
-              title="Install Orbit as an app"
+              title="Install Olympia Academy as an app"
             >
               <Download size={16} />
               <span>Install app</span>
@@ -802,7 +802,7 @@ function App() {
           />
           <footer className="workspace-footer lobby-footer">
             <span>
-              <DoorOpen size={13} /> Orbit Lobby <b>·</b> {invitedRoom ? 'Join the invited room or create your own' : 'Create a room to get started'}
+              <DoorOpen size={13} /> Olympia Academy Lobby <b>·</b> {invitedRoom ? 'Join the invited room or create your own' : 'Create a room to get started'}
             </span>
             <span className="footer-meta">
               {pwa.canInstall && (

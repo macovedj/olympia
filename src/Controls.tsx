@@ -34,8 +34,8 @@ export function ProfileModal({value,save,close,joining=false,inviteHost,inviteRo
     ? `${inviteHost} invited you to ${inviteRoomTitle || 'their room'}. Enter your name to continue to the lobby.`
     : inviteRoomTitle
       ? `You’re invited to ${inviteRoomTitle}. Enter your name to continue to the lobby.`
-      : 'Enter your name to continue to the Orbit lobby.';
-  return <Modal title={joining?'Welcome to Orbit':'Edit your profile'} subtitle={joining?joinSubtitle:'Make yourself at home in Orbit.'} icon={<Settings2 size={22}/>} close={close} dismissible={!joining}>
+      : 'Enter your name to continue to the Olympia Academy lobby.';
+  return <Modal title={joining?'Welcome to Olympia Academy':'Edit your profile'} subtitle={joining?joinSubtitle:'Make yourself at home in Olympia Academy.'} icon={<Settings2 size={22}/>} close={close} dismissible={!joining}>
     <form className="profile-form" onSubmit={e=>{e.preventDefault();const name=profile.name.trim();if(name)save({...profile,name,role:profile.role.trim()});}}>
       <div className="profile-preview"><AvatarIcon person={profile} status/><div><strong>{profile.name.trim()||'Your name'}</strong><small>{profile.role.trim()||profile.status}</small></div></div>
       <div className="form-grid"><label>Display name<input autoFocus={joining} required maxLength={32} placeholder="Your name" value={profile.name} onChange={e=>setProfile({...profile,name:e.target.value})}/></label><label>Role (optional)<input maxLength={46} placeholder="e.g. Designer, Engineer" value={profile.role} onChange={e=>setProfile({...profile,role:e.target.value})}/></label></div>
@@ -48,7 +48,7 @@ export function ProfileModal({value,save,close,joining=false,inviteHost,inviteRo
 }
 
 export function CloudModal({mode,close}:{mode:string;close:()=>void}){
-  return <Modal title="Cloudflare Ready" subtitle="Deploy Orbit to Cloudflare Workers to bring your whole team into the same space." icon={<Cloud size={23}/>} close={close}>
+  return <Modal title="Cloudflare Ready" subtitle="Deploy Olympia Academy to Cloudflare Workers to bring everyone into the same space." icon={<Cloud size={23}/>} close={close}>
     <div className="deploy-summary"><div><Radio size={16}/><strong>Connection mode</strong><span>{mode==='live'?'Live WebSocket':mode==='connecting'?'Connecting…':'Local preview'}</span></div><div><Zap size={16}/><strong>Durable Object</strong><code>OFFICE_ROOM → OfficeRoom</code></div><div><Code2 size={16}/><strong>Static assets</strong><code>./dist → ASSETS</code></div></div>
     <p>{mode==='live'?'Your room is connected. Presence, chat and reactions sync in real time.':'Deploy to Cloudflare Workers to synchronize presence, chat and reactions across browsers.'}</p>
     <pre className="deploy-code">npm run build{'\n'}npx wrangler login{'\n'}npm run deploy</pre>
@@ -56,7 +56,7 @@ export function CloudModal({mode,close}:{mode:string;close:()=>void}){
 }
 
 export function InviteModal({url,copy,close,roomTitle}:{url:string;copy:()=>void;close:()=>void;roomTitle?:string}){
-  return <Modal title={roomTitle?`Invite to ${roomTitle}`:'Invite a teammate'} subtitle="Anyone who opens this link lands in the lobby, where they can preview your room and step inside." icon={<Link2 size={23}/>} close={close}><div className="invite-form"><input value={url} readOnly aria-label="Office invitation link" onFocus={e=>e.target.select()}/><button className="primary-button" onClick={copy}><Copy size={16}/> Copy link</button></div></Modal>;
+  return <Modal title={roomTitle?`Invite to ${roomTitle}`:'Invite a teammate'} subtitle="Anyone who opens this link lands in the lobby, where they can preview your room and step inside." icon={<Link2 size={23}/>} close={close}><div className="invite-form"><input value={url} readOnly aria-label="Room invitation link" onFocus={e=>e.target.select()}/><button className="primary-button" onClick={copy}><Copy size={16}/> Copy link</button></div></Modal>;
 }
 
 const installSteps:Record<InstallPlatform,{heading:string;steps:string[];note?:string}>={
@@ -67,11 +67,11 @@ const installSteps:Record<InstallPlatform,{heading:string;steps:string[];note?:s
   'ios-other':{
     heading:'Install on iPhone or iPad',
     steps:['Tap the Share button in your browser’s toolbar.','Tap “Add to Home Screen”, then tap “Add”.'],
-    note:'If you don’t see “Add to Home Screen”, open Orbit in Safari and repeat the steps above.',
+    note:'If you don’t see “Add to Home Screen”, open Olympia Academy in Safari and repeat the steps above.',
   },
   'macos-safari':{
     heading:'Install on macOS Safari',
-    steps:['In Safari’s menu bar, choose File → “Add to Dock…” (or click the Share button).','Click “Add” to keep Orbit in your Dock as its own window.'],
+    steps:['In Safari’s menu bar, choose File → “Add to Dock…” (or click the Share button).','Click “Add” to keep Olympia Academy in your Dock as its own window.'],
   },
   'chromium-android':{
     heading:'Install on Android',
@@ -79,8 +79,8 @@ const installSteps:Record<InstallPlatform,{heading:string;steps:string[];note?:s
   },
   'chromium-desktop':{
     heading:'Install on Desktop',
-    steps:['Open your browser menu (⋮ or ⋯) and choose “Cast, save, and share” → “Install Orbit…” (or “Apps” → “Install Orbit” in Edge).','Confirm “Install” to open Orbit in its own standalone window.'],
-    note:'Already installed? Launch Orbit from your apps/dock, or use the “Open in app” icon in your browser’s address bar.',
+    steps:['Open your browser menu (⋮ or ⋯) and choose “Cast, save, and share” → “Install Olympia Academy…” (or “Apps” → “Install Olympia Academy” in Edge).','Confirm “Install” to open Olympia Academy in its own standalone window.'],
+    note:'Already installed? Launch Olympia Academy from your apps/dock, or use the “Open in app” icon in your browser’s address bar.',
   },
   'firefox-android':{
     heading:'Install on Firefox for Android',
@@ -88,20 +88,20 @@ const installSteps:Record<InstallPlatform,{heading:string;steps:string[];note?:s
   },
   'firefox-desktop':{
     heading:'Install on Desktop',
-    steps:['Desktop Firefox doesn’t support one-click web app installation natively.','Open Orbit in Chrome, Edge, or Safari (macOS) to install it as a standalone app.'],
+    steps:['Desktop Firefox doesn’t support one-click web app installation natively.','Open Olympia Academy in Chrome, Edge, or Safari (macOS) to install it as a standalone app.'],
   },
   other:{
-    heading:'Install Orbit',
-    steps:['Open your browser menu and look for “Install app”, “Add to Dock”, or “Add to Home Screen”.','Confirm to launch Orbit in its own window.'],
+    heading:'Install Olympia Academy',
+    steps:['Open your browser menu and look for “Install app”, “Add to Dock”, or “Add to Home Screen”.','Confirm to launch Olympia Academy in its own window.'],
   },
 };
 
 export function InstallModal({canPrompt,platform,onInstall,close}:{canPrompt:boolean;platform:InstallPlatform;onInstall:()=>void;close:()=>void}){
   const guide=installSteps[platform];
-  return <Modal title="Install Orbit" subtitle="Launch Orbit in its own window right from your dock, taskbar, or home screen." icon={<Download size={22}/>} close={close}>
+  return <Modal title="Install Olympia Academy" subtitle="Launch Olympia Academy in its own window right from your dock, taskbar, or home screen." icon={<Download size={22}/>} close={close}>
     {canPrompt?(
       <div className="install-modal-actions">
-        <button className="primary-button" onClick={onInstall}><Download size={16}/> Install Orbit now</button>
+        <button className="primary-button" onClick={onInstall}><Download size={16}/> Install Olympia Academy now</button>
       </div>
     ):(
       <>

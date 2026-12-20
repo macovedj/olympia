@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Orbit — Virtual Office",
-  "short_name": "Orbit",
-  "description": "Orbit is your team's spatial virtual office.",
+  "name": "Olympia Academy",
+  "short_name": "Olympia",
+  "description": "Olympia Academy — your team's spatial virtual gathering space.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -30,7 +30,7 @@
       "purpose": "maskable"
     },
     {
-      "src": "/orbit.svg",
+      "src": "/olympia.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

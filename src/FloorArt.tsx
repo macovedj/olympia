@@ -71,7 +71,7 @@ export function FloorArt({floor}:{floor:Floor}) {
   if(floor==='hall') return <g>
     <RoomBase x={48} y={64} w={904} h={492} fill="#47485f" edge="#756c93" pattern="boards"/>
     <ZoneTitle x={66} y={83} name="The Assembly" color="#d5c5ff" icon={Users}/>
-    <Rug x={216} y={129} w={568} h={125} color="#695b82"/><rect x="333" y="146" width="334" height="52" rx="9" fill="#252737" stroke="#a299be" strokeWidth="3"/><rect x="344" y="155" width="312" height="32" rx="4" fill="#656083"/><text x="500" y="177" textAnchor="middle" fill="#e7dbfa" fontSize="11" letterSpacing="4">ORBIT STAGE</text><rect x="473" y="214" width="54" height="24" rx="4" fill="url(#wood)"/>
+    <Rug x={216} y={129} w={568} h={125} color="#695b82"/><rect x="333" y="146" width="334" height="52" rx="9" fill="#252737" stroke="#a299be" strokeWidth="3"/><rect x="344" y="155" width="312" height="32" rx="4" fill="#656083"/><text x="500" y="177" textAnchor="middle" fill="#e7dbfa" fontSize="11" letterSpacing="4">OLYMPIA STAGE</text><rect x="473" y="214" width="54" height="24" rx="4" fill="url(#wood)"/>
     {[299,351,403,455,507].map(y=><g key={y}>{[247,293,339,385,431,569,615,661,707,753].map(x=><Chair key={x} x={x} y={y} color="#8f83ae"/>)}</g>)}<Plant x={104} y={157} s={1.3}/><Plant x={896} y={157} s={1.3}/><Plant x={115} y={506} s={1.4}/><Plant x={885} y={506} s={1.4}/>
   </g>;
   return <g>

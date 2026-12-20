@@ -118,7 +118,7 @@ export function useInstall(notify?: (text: string) => void) {
     const onInstalled = () => {
       installedFlag = true;
       setInstalled(true);
-      notify?.('Orbit installed as an app');
+      notify?.('Olympia Academy installed as an app');
     };
 
     mqStandalone.addEventListener('change', onDisplayChange);
