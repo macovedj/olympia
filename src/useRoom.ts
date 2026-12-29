@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Avatar, ChatMessage } from './model';
+import { playSound } from './sound';
+import { getDeviceId, showDesktopNotification } from './usePush';
 
 type Mode = 'preview' | 'connecting' | 'live';
 
@@ -41,7 +43,12 @@ function isScope(value: string): value is Scope {
   return value === 'room' || value === 'nearby';
 }
 
-export function useRoom(room: string, local: Avatar): RoomState {
+function isAppBackgrounded(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.hidden || !document.hasFocus();
+}
+
+export function useRoom(room: string, local: Avatar, roomTitle?: string): RoomState {
   const [mode, setMode] = useState<Mode>(room ? 'connecting' : 'preview');
   const [peers, setPeers] = useState<Avatar[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -49,7 +56,9 @@ export function useRoom(room: string, local: Avatar): RoomState {
 
   const wsRef = useRef<WebSocket | null>(null);
   const roomRef = useRef(room);
+  const roomTitleRef = useRef(roomTitle || 'Olympia Academy');
   const localRef = useRef(local);
+  const peerIdsRef = useRef<Set<string>>(new Set());
   const retriesRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const heartbeatTimerRef = useRef<number | null>(null);
@@ -60,6 +69,7 @@ export function useRoom(room: string, local: Avatar): RoomState {
   const probeRef = useRef<(nextRoom: string) => void>(() => {});
 
   roomRef.current = room;
+  roomTitleRef.current = roomTitle || 'Olympia Academy';
   localRef.current = local;
 
   const clearHeartbeat = useCallback(() => {
@@ -104,6 +114,7 @@ export function useRoom(room: string, local: Avatar): RoomState {
     switch (event.type) {
       case 'snapshot': {
         const nextPeers = (event.peers ?? []).filter((peer) => peer.id !== localRef.current.id);
+        peerIdsRef.current = new Set(nextPeers.map((peer) => peer.id));
         setPeers(nextPeers);
         setMessages(Array.isArray(event.messages) ? event.messages.slice(-200) : []);
         setReactions(event.reactions ?? {});
@@ -113,28 +124,65 @@ export function useRoom(room: string, local: Avatar): RoomState {
       case 'peer_joined':
       case 'peer_updated': {
         if (event.avatar.id === localRef.current.id) return;
+        const isNewJoin = event.type === 'peer_joined' && !peerIdsRef.current.has(event.avatar.id);
+        peerIdsRef.current.add(event.avatar.id);
         setPeers((prev) => {
           const map = new Map(prev.map((item) => [item.id, item]));
           map.set(event.avatar.id, event.avatar);
           return [...map.values()];
         });
+        if (isNewJoin) {
+          playSound('join');
+          if (isAppBackgrounded()) {
+            const roomId = roomRef.current;
+            void showDesktopNotification({
+              title: roomTitleRef.current,
+              body: `${event.avatar.name} entered the room`,
+              url: roomId ? `/?room=${encodeURIComponent(roomId)}` : '/',
+              tag: `join-${roomId}`,
+            });
+          }
+        }
         return;
       }
       case 'peer_left': {
+        const existed = peerIdsRef.current.delete(event.id);
         setPeers((prev) => prev.filter((peer) => peer.id !== event.id));
         setReactions((prev) => {
           const next = { ...prev };
           delete next[event.id];
           return next;
         });
+        if (existed && event.id !== localRef.current.id) {
+          playSound('leave');
+        }
         return;
       }
       case 'chat': {
         setMessages((prev) => [...prev.slice(-199), event.message]);
+        if (event.message.sender !== localRef.current.id) {
+          playSound('chat');
+          if (isAppBackgrounded()) {
+            const roomId = roomRef.current;
+            const snippet =
+              event.message.text.length > 140
+                ? `${event.message.text.slice(0, 137)}…`
+                : event.message.text;
+            void showDesktopNotification({
+              title: `${event.message.name} · ${roomTitleRef.current}`,
+              body: snippet,
+              url: roomId ? `/?room=${encodeURIComponent(roomId)}` : '/',
+              tag: `chat-${roomId}`,
+            });
+          }
+        }
         return;
       }
       case 'reaction': {
         setReactions((prev) => ({ ...prev, [event.id]: { emoji: event.emoji, time: event.time } }));
+        if (event.id !== localRef.current.id) {
+          playSound('react');
+        }
         return;
       }
       case 'signal': {
@@ -174,7 +222,7 @@ export function useRoom(room: string, local: Avatar): RoomState {
           heartbeatTimerRef.current = window.setInterval(() => {
             sendRaw({ type: 'ping' });
           }, 25000);
-          sendRaw({ type: 'hello', avatar: localRef.current });
+          sendRaw({ type: 'hello', avatar: localRef.current, deviceId: getDeviceId() });
         };
 
         ws.onmessage = (event) => {

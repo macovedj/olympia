@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, Cloud, Code2, Copy, Download, Link2, MessageCircle, Mic, MicOff, MonitorUp, Radio, Settings2, SmilePlus, Video, VideoOff, X, Zap } from 'lucide-react';
-import { colors, emojis, reactionOptions, statuses, type ChatMessage, type Profile } from './model';
+import { ArrowUp, Bell, BellOff, BellRing, Clock, Cloud, Code2, Copy, Download, Link2, MessageCircle, Mic, MicOff, MonitorUp, Radio, Send, Settings2, SmilePlus, Video, VideoOff, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { colors, emojis, reactionOptions, statuses, type ChatMessage, type Profile, type RoomInfo } from './model';
 import { AvatarIcon } from './People';
 import type { InstallPlatform } from './useInstall';
+import type { PushPermissionState } from './usePush';
 
 type DockProps={mic:boolean;camera:boolean;sharing:boolean;toggleMic:()=>void;toggleCamera:()=>void;toggleShare:()=>void;onReact:(emoji:string)=>void;chat:boolean;onChat:()=>void;onProfile:()=>void;onInvite:()=>void};
 export function Dock(p:DockProps){
@@ -111,6 +112,172 @@ export function InstallModal({canPrompt,platform,onInstall,close}:{canPrompt:boo
         </div>
         {guide.note&&<p className="install-note">{guide.note}</p>}
       </>
+    )}
+  </Modal>;
+}
+
+export function NotificationsModal({
+  supported,
+  needsIosInstall,
+  permission,
+  swVersion,
+  rooms,
+  isSubscribed,
+  busyRoomId,
+  testingRoomId,
+  delayCountdown,
+  testDiagnostic,
+  soundOn,
+  onToggleSound,
+  onPreviewSound,
+  onDirectOsTest,
+  onToggle,
+  onTest,
+  close,
+}:{
+  supported:boolean;
+  needsIosInstall:boolean;
+  permission:PushPermissionState;
+  swVersion:string|null;
+  rooms:RoomInfo[];
+  isSubscribed:(roomId:string)=>boolean;
+  busyRoomId:string|null;
+  testingRoomId:string|null;
+  delayCountdown:number;
+  testDiagnostic:string|null;
+  soundOn:boolean;
+  onToggleSound:()=>void;
+  onPreviewSound:()=>void;
+  onDirectOsTest:()=>void;
+  onToggle:(room:RoomInfo)=>void;
+  onTest:(room:RoomInfo,delaySeconds?:number)=>void;
+  close:()=>void;
+}){
+  return <Modal
+    title="Desktop alerts & audio"
+    subtitle="Receive native desktop notifications outside the app when someone enters or posts, plus subtle audio chimes."
+    icon={<BellRing size={22}/>}
+    close={close}
+  >
+    <div className="push-room-row sound-pref-row">
+      <div className="push-room-info">
+        <strong>Audio chimes</strong>
+        <small>{soundOn?'Chimes on for joins, chat, reactions & alerts':'All sound effects muted'}</small>
+      </div>
+      <div className="push-room-actions">
+        <button
+          type="button"
+          className="secondary-button push-test-btn"
+          onClick={onPreviewSound}
+          title="Preview notification chime"
+        >
+          <Volume2 size={13}/><span>Preview</span>
+        </button>
+        <button
+          type="button"
+          className={soundOn?'secondary-button':'primary-button'}
+          onClick={onToggleSound}
+        >
+          {soundOn?<VolumeX size={14}/>:<Volume2 size={14}/>}
+          <span>{soundOn?'Mute':'Unmute'}</span>
+        </button>
+      </div>
+    </div>
+
+    <div className="push-status-row">
+      <div className="push-status-chips">
+        <span className={`push-status-chip ${permission==='granted'?'ok':''}`}>
+          Permission: {permission}
+        </span>
+        {swVersion&&<span className="push-status-chip ok">{swVersion}</span>}
+      </div>
+      {supported&&permission!=='denied'&&(
+        <button
+          type="button"
+          className="secondary-button push-test-btn"
+          onClick={onDirectOsTest}
+          title="Trigger a native OS desktop banner directly"
+        >
+          <BellRing size={13}/><span>OS test</span>
+        </button>
+      )}
+    </div>
+
+    {!supported?(
+      <div className="push-banner">
+        <BellOff size={17}/>
+        <div>
+          <strong>{needsIosInstall?'Install to Home Screen for iOS Push':'Push notifications unavailable'}</strong>
+          <p>{needsIosInstall?'On iPhone and iPad, tap Share → “Add to Home Screen”, open Olympia Academy from your Home Screen, and enable alerts there.':'This browser does not support Web Push notifications. Try Chrome, Edge, Firefox, or Safari.'}</p>
+        </div>
+      </div>
+    ):permission==='denied'?(
+      <div className="push-banner warn">
+        <BellOff size={17}/>
+        <div>
+          <strong>Notifications are blocked</strong>
+          <p>Allow notifications for this site in your browser’s site settings, then reload to subscribe.</p>
+        </div>
+      </div>
+    ):null}
+
+    {testDiagnostic&&(
+      <div className="push-banner diag">
+        <BellRing size={17}/>
+        <div>
+          <strong>Desktop alert check</strong>
+          <p>{testDiagnostic}</p>
+        </div>
+      </div>
+    )}
+
+    {rooms.length>0?(
+      <div className="push-room-list">
+        {rooms.map(room=>{
+          const active=isSubscribed(room.id);
+          const busy=busyRoomId===room.id;
+          const testing=testingRoomId===room.id;
+          return <div className="push-room-row" key={room.id}>
+            <div className="push-room-info">
+              <strong>{room.title}</strong>
+              <small>{active?'Desktop alerts on · joins & room chat':room.hostName?`Hosted by ${room.hostName}`:'Alerts off'}</small>
+            </div>
+            <div className="push-room-actions">
+              {active&&<>
+                <button
+                  type="button"
+                  className="secondary-button push-test-btn"
+                  disabled={testing||busy}
+                  onClick={()=>onTest(room,0)}
+                  title="Send a Web Push notification now"
+                >
+                  <Send size={13}/><span>{testing&&delayCountdown===0?'Sending…':'Test'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button push-test-btn"
+                  disabled={testing||busy}
+                  onClick={()=>onTest(room,5)}
+                  title="Send a Web Push in 5 seconds so you can switch to another app"
+                >
+                  <Clock size={13}/><span>{testing&&delayCountdown>0?`${delayCountdown}s…`:'In 5s'}</span>
+                </button>
+              </>}
+              <button
+                type="button"
+                className={active?'secondary-button':'primary-button'}
+                disabled={!supported||permission==='denied'||busy}
+                onClick={()=>onToggle(room)}
+              >
+                {active?<BellOff size={14}/>:<Bell size={14}/>}
+                <span>{busy?'Saving…':active?'Mute':'Notify me'}</span>
+              </button>
+            </div>
+          </div>;
+        })}
+      </div>
+    ):(
+      <div className="push-empty">Create or join a room first, then enable desktop alerts for it here.</div>
     )}
   </Modal>;
 }

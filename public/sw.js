@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olympia-pwa-v1';
+const CACHE_NAME = 'olympia-pwa-v4';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -34,6 +34,7 @@ function shouldBypass(url) {
   return (
     url.pathname === '/health' ||
     url.pathname === '/rtc-config' ||
+    url.pathname.startsWith('/push/') ||
     url.pathname.startsWith('/room/') ||
     url.pathname.startsWith('/@vite/') ||
     url.pathname.startsWith('/@fs/') ||
@@ -101,5 +102,133 @@ self.addEventListener('fetch', (event) => {
         const cached = await caches.match(request);
         return cached || Response.error();
       }),
+  );
+});
+
+self.addEventListener('message', (event) => {
+  if (!event.data) return;
+  if (event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  } else if (event.data.type === 'GET_VERSION' && event.ports && event.ports[0]) {
+    event.ports[0].postMessage({ version: CACHE_NAME });
+  }
+});
+
+self.addEventListener('push', (event) => {
+  let data = {
+    title: 'Olympia Academy',
+    body: 'New activity in your room.',
+    url: '/',
+    tag: '',
+    roomId: '',
+    force: false,
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        data = { ...data, ...parsed };
+      }
+    } catch {
+      try {
+        const text = event.data.text();
+        if (text) data.body = text;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  event.waitUntil(
+    (async () => {
+      const windowClients = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+
+      if (!data.force && data.roomId) {
+        const viewingSameRoom = windowClients.some((client) => {
+          if (!client.focused || client.visibilityState !== 'visible') return false;
+          try {
+            const clientUrl = new URL(client.url);
+            return (
+              clientUrl.searchParams.get('room') === data.roomId &&
+              clientUrl.hash === '#in'
+            );
+          } catch {
+            return false;
+          }
+        });
+        if (viewingSameRoom) return;
+      }
+
+      const uniqueTag = data.tag || `olympia-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      let shown = false;
+      let showError = '';
+      try {
+        await self.registration.showNotification(data.title, {
+          body: data.body,
+          icon: '/icons/icon-192.png',
+          tag: uniqueTag,
+          data: { url: data.url || '/' },
+        });
+        shown = true;
+      } catch (err) {
+        showError = err && err.message ? String(err.message) : 'showNotification failed';
+      }
+
+      for (const client of windowClients) {
+        try {
+          client.postMessage({
+            type: 'olympia-push',
+            shown,
+            error: showError,
+            swVersion: CACHE_NAME,
+            ...data,
+          });
+        } catch {
+          // ignore
+        }
+      }
+    })(),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetPath = (event.notification.data && event.notification.data.url) || '/';
+  const targetUrl = new URL(targetPath, self.location.origin).href;
+
+  event.waitUntil(
+    (async () => {
+      const windowClients = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+
+      for (const client of windowClients) {
+        if (client.url === targetUrl && 'focus' in client) {
+          await client.focus();
+          return;
+        }
+      }
+
+      for (const client of windowClients) {
+        if ('navigate' in client && 'focus' in client) {
+          try {
+            await client.navigate(targetUrl);
+            await client.focus();
+            return;
+          } catch {
+            // fall through to openWindow
+          }
+        }
+      }
+
+      if (self.clients.openWindow) {
+        await self.clients.openWindow(targetUrl);
+      }
+    })(),
   );
 });

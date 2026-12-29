@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Building2, Copy, DoorOpen, Link2, Plus, Presentation, RefreshCw, Sparkles, Sun, Users, X } from 'lucide-react';
+import { ArrowRight, Bell, BellRing, Building2, Copy, DoorOpen, Link2, Plus, Presentation, RefreshCw, Sparkles, Sun, Users, X } from 'lucide-react';
 import { AvatarIcon } from './People';
 import { floors, type Floor, type LiveRoomStatus, type Profile, type RoomInfo } from './model';
 
@@ -17,6 +17,9 @@ type LobbyProps = {
   onCreateRoom: (title: string, floor: Floor, action: 'enter' | 'copy') => void;
   onCopyInvite: (room: RoomInfo) => void;
   onRemoveRoom: (roomId: string) => void;
+  isPushSubscribed: (roomId: string) => boolean;
+  pushBusyRoomId: string | null;
+  onTogglePush: (room: RoomInfo) => void;
 };
 
 export function Lobby({
@@ -31,6 +34,9 @@ export function Lobby({
   onCreateRoom,
   onCopyInvite,
   onRemoveRoom,
+  isPushSubscribed,
+  pushBusyRoomId,
+  onTogglePush,
 }: LobbyProps) {
   const [newTitle, setNewTitle] = useState('');
   const [newFloor, setNewFloor] = useState<Floor>(defaultFloor);
@@ -172,6 +178,16 @@ export function Lobby({
                 <Copy size={15} />
                 <span>Copy link</span>
               </button>
+              <button
+                type="button"
+                className={`secondary-button push-chip-btn ${isPushSubscribed(invitedRoom.id) ? 'on' : ''}`}
+                disabled={pushBusyRoomId === invitedRoom.id}
+                onClick={() => onTogglePush(resolvedRoomForEnter(invitedRoom))}
+                title={isPushSubscribed(invitedRoom.id) ? 'Mute notifications for this room' : 'Get notified when someone enters or chats'}
+              >
+                {isPushSubscribed(invitedRoom.id) ? <BellRing size={15} /> : <Bell size={15} />}
+                <span>{pushBusyRoomId === invitedRoom.id ? 'Saving…' : isPushSubscribed(invitedRoom.id) ? 'Alerts on' : 'Notify me'}</span>
+              </button>
             </div>
           </section>
         )}
@@ -274,6 +290,16 @@ export function Lobby({
                         <i />
                         {count}
                       </span>
+                      <button
+                        type="button"
+                        className={`lobby-bell-btn ${isPushSubscribed(room.id) ? 'on' : ''}`}
+                        disabled={pushBusyRoomId === room.id}
+                        aria-label={isPushSubscribed(room.id) ? `Mute notifications for ${title}` : `Enable notifications for ${title}`}
+                        title={isPushSubscribed(room.id) ? 'Notifications on (click to mute)' : 'Notify me when people join or chat'}
+                        onClick={() => onTogglePush(resolved)}
+                      >
+                        {isPushSubscribed(room.id) ? <BellRing size={14} /> : <Bell size={14} />}
+                      </button>
                       <button
                         type="button"
                         className="lobby-remove-btn"

@@ -1,4 +1,12 @@
-import { signal, type Avatar, type ChatMessage } from './model';
+import { floors, formatRoomTitle, signal, type Avatar, type ChatMessage } from './model';
+import {
+  generateVapidKeys,
+  parseVapidKeysFromEnv,
+  sendWebPush,
+  type PushNotificationPayload,
+  type PushSubscriptionData,
+  type VapidKeyPair,
+} from './webpush';
 
 type Scope = 'room' | 'nearby';
 
@@ -6,18 +14,33 @@ type Reaction = { emoji: string; time: number };
 
 type ClientAttachment = {
   sessionId: string;
+  deviceId?: string;
   avatar?: Avatar;
 };
 
 type ClientSession = {
   sessionId: string;
+  deviceId?: string;
   avatar?: Avatar;
 };
 
 type RoomMeta = {
+  roomSlug?: string;
   title?: string;
   hostName?: string;
+  origin?: string;
   createdAt?: number;
+};
+
+type StoredPushSubscription = {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  deviceId: string;
+  name?: string;
+  createdAt: number;
 };
 
 type IceServer = {
@@ -27,7 +50,7 @@ type IceServer = {
 };
 
 type IncomingEvent =
-  | { type: 'hello'; avatar: unknown }
+  | { type: 'hello'; avatar: unknown; deviceId?: unknown }
   | { type: 'avatar'; avatar: unknown }
   | { type: 'chat'; text: unknown; scope: unknown }
   | { type: 'react'; emoji: unknown }
@@ -39,6 +62,53 @@ export interface Env {
   ASSETS: Fetcher;
   CF_TURN_KEY_ID?: string;
   CF_TURN_API_TOKEN?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+}
+
+const VAPID_DO_NAME = '__olympia_vapid__';
+
+function validatePushSubscription(value: unknown): PushSubscriptionData | null {
+  if (!isRecord(value)) return null;
+  const endpoint = asSafeString(value.endpoint, 2000);
+  if (!endpoint) return null;
+  try {
+    const parsed = new URL(endpoint);
+    if (parsed.protocol !== 'https:') return null;
+  } catch {
+    return null;
+  }
+  if (!isRecord(value.keys)) return null;
+  const p256dh = asSafeString(value.keys.p256dh, 256);
+  const auth = asSafeString(value.keys.auth, 128);
+  if (!p256dh || !auth) return null;
+  return { endpoint, keys: { p256dh, auth } };
+}
+
+async function resolveVapidKeys(env: Env): Promise<VapidKeyPair> {
+  const fromEnv = parseVapidKeysFromEnv(env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
+  if (fromEnv) return fromEnv;
+
+  const id = env.OFFICE_ROOM.idFromName(VAPID_DO_NAME);
+  const stub = env.OFFICE_ROOM.get(id);
+  const res = await stub.fetch(new Request('https://room.internal/vapid-keys', { method: 'GET' }));
+  if (!res.ok) {
+    throw new Error('Failed to load VAPID keys');
+  }
+  const data = (await res.json()) as { ok?: boolean; publicKey?: string; privateJwk?: JsonWebKey };
+  if (!data.publicKey || !data.privateJwk) {
+    throw new Error('Invalid VAPID keys response');
+  }
+  return { publicKey: data.publicKey, privateJwk: data.privateJwk };
+}
+
+function resolveVapidSubject(env: Env, _origin?: string): string {
+  const fromEnv = env.VAPID_SUBJECT?.trim();
+  if (fromEnv && (fromEnv.startsWith('mailto:') || fromEnv.startsWith('https://'))) {
+    return fromEnv;
+  }
+  return 'mailto:notifications@olympia.academy';
 }
 
 const DEFAULT_STUN: IceServer[] = [
@@ -184,6 +254,8 @@ export class OfficeRoom {
   private readonly messages: ChatMessage[] = [];
   private meta: RoomMeta = {};
   private metaLoaded = false;
+  private pushSubs: Record<string, StoredPushSubscription> = {};
+  private pushSubsLoaded = false;
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -192,6 +264,7 @@ export class OfficeRoom {
       const attachment = ws.deserializeAttachment() as ClientAttachment | null;
       const session: ClientSession = {
         sessionId: attachment?.sessionId ?? crypto.randomUUID(),
+        deviceId: attachment?.deviceId,
         avatar: attachment?.avatar,
       };
       this.sessions.set(ws, session);
@@ -218,6 +291,10 @@ export class OfficeRoom {
   private async saveMeta(patch: RoomMeta): Promise<RoomMeta> {
     await this.loadMeta();
     const next: RoomMeta = { ...this.meta };
+    if (typeof patch.roomSlug === 'string') {
+      const roomSlug = asSafeString(patch.roomSlug, 64);
+      if (roomSlug) next.roomSlug = roomSlug;
+    }
     if (typeof patch.title === 'string') {
       const title = asSafeString(patch.title, 80);
       if (title) next.title = title;
@@ -225,6 +302,12 @@ export class OfficeRoom {
     if (typeof patch.hostName === 'string') {
       const hostName = asSafeString(patch.hostName, 80);
       if (hostName) next.hostName = hostName;
+    }
+    if (typeof patch.origin === 'string') {
+      const origin = asSafeString(patch.origin, 200);
+      if (origin && (origin.startsWith('https://') || origin.startsWith('http://'))) {
+        next.origin = origin;
+      }
     }
     if (!next.createdAt) {
       next.createdAt = Date.now();
@@ -236,6 +319,88 @@ export class OfficeRoom {
       // storage unavailable
     }
     return next;
+  }
+
+  private async loadPushSubs(): Promise<Record<string, StoredPushSubscription>> {
+    if (this.pushSubsLoaded) return this.pushSubs;
+    this.pushSubsLoaded = true;
+    try {
+      const stored = await this.state.storage.get<Record<string, StoredPushSubscription>>('push_subs');
+      if (stored && isRecord(stored)) {
+        this.pushSubs = stored;
+      }
+    } catch {
+      // storage unavailable
+    }
+    return this.pushSubs;
+  }
+
+  private async savePushSubs(subs: Record<string, StoredPushSubscription>): Promise<void> {
+    this.pushSubs = subs;
+    try {
+      await this.state.storage.put('push_subs', subs);
+    } catch {
+      // storage unavailable
+    }
+  }
+
+  private buildNotificationUrl(meta: RoomMeta): string {
+    const slug = meta.roomSlug;
+    if (!slug) return '/';
+    const params = new URLSearchParams();
+    params.set('room', slug);
+    if (meta.hostName) params.set('host', meta.hostName);
+    if (meta.title) params.set('title', meta.title);
+    return `/?${params.toString()}`;
+  }
+
+  private async notifyRoomSubscribers(
+    buildPayload: (meta: RoomMeta, roomTitle: string) => PushNotificationPayload,
+    excludeDeviceId?: string
+  ): Promise<void> {
+    const subs = await this.loadPushSubs();
+    const entries = Object.values(subs).filter(
+      (sub) => !excludeDeviceId || sub.deviceId !== excludeDeviceId
+    );
+    if (entries.length === 0) return;
+
+    const meta = await this.loadMeta();
+    const roomTitle =
+      meta.title || (meta.roomSlug ? formatRoomTitle(meta.roomSlug, meta.hostName) : 'Olympia Academy');
+    const payload = buildPayload(meta, roomTitle);
+
+    let vapid: VapidKeyPair;
+    try {
+      vapid = await resolveVapidKeys(this.env);
+    } catch {
+      return;
+    }
+
+    const subject = resolveVapidSubject(this.env, meta.origin);
+    const deadEndpoints: string[] = [];
+
+    await Promise.all(
+      entries.map(async (sub) => {
+        const result = await sendWebPush(sub, payload, vapid, subject, 120);
+        if (result.gone) {
+          deadEndpoints.push(sub.endpoint);
+        }
+      })
+    );
+
+    if (deadEndpoints.length > 0) {
+      const current = { ...(await this.loadPushSubs()) };
+      let changed = false;
+      for (const ep of deadEndpoints) {
+        if (ep in current) {
+          delete current[ep];
+          changed = true;
+        }
+      }
+      if (changed) {
+        await this.savePushSubs(current);
+      }
+    }
   }
 
   private roomInfoPayload(room: string, meta: RoomMeta) {
@@ -262,6 +427,15 @@ export class OfficeRoom {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.pathname === '/vapid-keys') {
+      let keys = await this.state.storage.get<VapidKeyPair>('vapid_keys');
+      if (!keys || !keys.publicKey || !keys.privateJwk) {
+        keys = await generateVapidKeys();
+        await this.state.storage.put('vapid_keys', keys);
+      }
+      return json({ ok: true, publicKey: keys.publicKey, privateJwk: keys.privateJwk });
+    }
+
     if (url.pathname.endsWith('/health')) {
       return json({
         ok: true,
@@ -273,6 +447,7 @@ export class OfficeRoom {
 
     if (url.pathname.endsWith('/info')) {
       const room = url.searchParams.get('room') ?? '';
+      const origin = url.searchParams.get('origin') ?? undefined;
       if (request.method === 'POST') {
         let body: unknown = null;
         try {
@@ -282,10 +457,12 @@ export class OfficeRoom {
         }
         const patch: RoomMeta = isRecord(body)
           ? {
+              roomSlug: room || undefined,
+              origin,
               title: typeof body.title === 'string' ? body.title : undefined,
               hostName: typeof body.hostName === 'string' ? body.hostName : undefined,
             }
-          : {};
+          : { roomSlug: room || undefined, origin };
         const meta = await this.saveMeta(patch);
         return json(this.roomInfoPayload(room, meta), {
           headers: { 'cache-control': 'no-store' },
@@ -298,8 +475,133 @@ export class OfficeRoom {
       });
     }
 
+    if (url.pathname.endsWith('/push/subscribe')) {
+      if (request.method !== 'POST') {
+        return new Response('Method not allowed', { status: 405 });
+      }
+      const room = url.searchParams.get('room') ?? '';
+      const origin = url.searchParams.get('origin') ?? undefined;
+      let body: unknown = null;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ ok: false, error: 'invalid_json' }, { status: 400 });
+      }
+      if (!isRecord(body)) {
+        return json({ ok: false, error: 'invalid_body' }, { status: 400 });
+      }
+      const sub = validatePushSubscription(body.subscription);
+      const deviceId = asSafeString(body.deviceId, 80);
+      if (!sub || !deviceId) {
+        return json({ ok: false, error: 'invalid_subscription' }, { status: 400 });
+      }
+      const name = typeof body.name === 'string' ? asSafeString(body.name, 80) ?? undefined : undefined;
+      await this.saveMeta({
+        roomSlug: room || undefined,
+        origin,
+        title: typeof body.title === 'string' ? body.title : undefined,
+        hostName: typeof body.hostName === 'string' ? body.hostName : undefined,
+      });
+
+      const subs = { ...(await this.loadPushSubs()) };
+      subs[sub.endpoint] = {
+        endpoint: sub.endpoint,
+        keys: sub.keys,
+        deviceId,
+        name,
+        createdAt: Date.now(),
+      };
+      // Cap stored subscriptions per room to 100 (evict oldest if needed).
+      const keys = Object.keys(subs);
+      if (keys.length > 100) {
+        keys
+          .sort((a, b) => subs[a].createdAt - subs[b].createdAt)
+          .slice(0, keys.length - 100)
+          .forEach((ep) => delete subs[ep]);
+      }
+      await this.savePushSubs(subs);
+      return json({ ok: true, count: Object.keys(subs).length }, { headers: { 'cache-control': 'no-store' } });
+    }
+
+    if (url.pathname.endsWith('/push/unsubscribe')) {
+      if (request.method !== 'POST') {
+        return new Response('Method not allowed', { status: 405 });
+      }
+      let body: unknown = null;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ ok: false, error: 'invalid_json' }, { status: 400 });
+      }
+      const endpoint = isRecord(body) ? asSafeString(body.endpoint, 2000) : null;
+      if (!endpoint) {
+        return json({ ok: false, error: 'invalid_endpoint' }, { status: 400 });
+      }
+      const subs = { ...(await this.loadPushSubs()) };
+      delete subs[endpoint];
+      await this.savePushSubs(subs);
+      return json({ ok: true, count: Object.keys(subs).length }, { headers: { 'cache-control': 'no-store' } });
+    }
+
+    if (url.pathname.endsWith('/push/test')) {
+      if (request.method !== 'POST') {
+        return new Response('Method not allowed', { status: 405 });
+      }
+      const room = url.searchParams.get('room') ?? '';
+      const origin = url.searchParams.get('origin') ?? undefined;
+      let body: unknown = null;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ ok: false, error: 'invalid_json' }, { status: 400 });
+      }
+      if (!isRecord(body)) {
+        return json({ ok: false, error: 'invalid_body' }, { status: 400 });
+      }
+      const subs = await this.loadPushSubs();
+      const directSub = validatePushSubscription(body.subscription);
+      const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : directSub?.endpoint;
+      const targetSub = directSub ?? (endpoint ? subs[endpoint] : undefined);
+      if (!targetSub) {
+        return json({ ok: false, error: 'not_subscribed' }, { status: 404 });
+      }
+      const meta = await this.saveMeta({ roomSlug: room || undefined, origin });
+      const roomTitle =
+        meta.title || (meta.roomSlug ? formatRoomTitle(meta.roomSlug, meta.hostName) : 'Olympia Academy');
+      const vapid = await resolveVapidKeys(this.env);
+      const subject = resolveVapidSubject(this.env, meta.origin);
+      const result = await sendWebPush(
+        targetSub,
+        {
+          title: `Olympia Academy · ${roomTitle}`,
+          body: 'Push notifications are active for this room.',
+          url: this.buildNotificationUrl(meta),
+          tag: `test-${meta.roomSlug || 'room'}-${Date.now()}`,
+          roomId: meta.roomSlug,
+          force: true,
+        },
+        vapid,
+        subject,
+        60
+      );
+      if (result.gone) {
+        const nextSubs = { ...subs };
+        delete nextSubs[targetSub.endpoint];
+        await this.savePushSubs(nextSubs);
+      }
+      return json(
+        { ok: result.ok, status: result.status, gone: result.gone, error: result.error },
+        { status: result.ok ? 200 : 502, headers: { 'cache-control': 'no-store' } }
+      );
+    }
+
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected websocket upgrade', { status: 426 });
+    }
+
+    const roomSlug = url.pathname.match(/^\/room\/([a-zA-Z0-9_-]{1,64})\/ws$/)?.[1] ?? url.searchParams.get('room') ?? undefined;
+    if (roomSlug) {
+      this.state.waitUntil(this.saveMeta({ roomSlug, origin: url.origin }));
     }
 
     const pair = new WebSocketPair();
@@ -337,7 +639,8 @@ export class OfficeRoom {
           this.send(ws, { type: 'error', error: 'invalid_avatar' });
           return;
         }
-        this.upsertAvatar(ws, avatar);
+        const deviceId = typeof event.deviceId === 'string' ? asSafeString(event.deviceId, 80) ?? undefined : undefined;
+        this.upsertAvatar(ws, avatar, deviceId);
         return;
       }
 
@@ -394,7 +697,7 @@ export class OfficeRoom {
     return peers;
   }
 
-  private upsertAvatar(ws: WebSocket, avatar: Avatar): void {
+  private upsertAvatar(ws: WebSocket, avatar: Avatar, deviceId?: string): void {
     const session = this.sessions.get(ws);
     if (!session) return;
 
@@ -410,8 +713,13 @@ export class OfficeRoom {
 
     const wasKnown = !!session.avatar;
     session.avatar = avatar;
+    if (deviceId) session.deviceId = deviceId;
     this.peersById.set(avatar.id, ws);
-    ws.serializeAttachment({ sessionId: session.sessionId, avatar } satisfies ClientAttachment);
+    ws.serializeAttachment({
+      sessionId: session.sessionId,
+      deviceId: session.deviceId,
+      avatar,
+    } satisfies ClientAttachment);
 
     this.send(ws, {
       type: 'snapshot',
@@ -424,6 +732,22 @@ export class OfficeRoom {
       ws,
       wasKnown ? { type: 'peer_updated', avatar } : { type: 'peer_joined', avatar }
     );
+
+    if (!wasKnown) {
+      const floorName = floors[avatar.floor]?.name ?? 'Main Office';
+      this.state.waitUntil(
+        this.notifyRoomSubscribers(
+          (meta, roomTitle) => ({
+            title: `${avatar.name} entered ${roomTitle}`,
+            body: `Step inside to meet them in ${floorName}.`,
+            url: this.buildNotificationUrl(meta),
+            tag: `join-${meta.roomSlug || 'room'}-${Date.now()}`,
+            roomId: meta.roomSlug,
+          }),
+          session.deviceId
+        )
+      );
+    }
   }
 
   private updateAvatar(ws: WebSocket, avatar: Avatar): void {
@@ -439,7 +763,11 @@ export class OfficeRoom {
     }
 
     session.avatar = avatar;
-    ws.serializeAttachment({ sessionId: session.sessionId, avatar } satisfies ClientAttachment);
+    ws.serializeAttachment({
+      sessionId: session.sessionId,
+      deviceId: session.deviceId,
+      avatar,
+    } satisfies ClientAttachment);
     this.broadcast(ws, { type: 'peer_updated', avatar });
   }
 
@@ -476,6 +804,18 @@ export class OfficeRoom {
       this.messages.push(message);
       if (this.messages.length > 100) this.messages.shift();
       this.broadcast(null, { type: 'chat', message });
+      this.state.waitUntil(
+        this.notifyRoomSubscribers(
+          (meta, roomTitle) => ({
+            title: `${from.name} · ${roomTitle}`,
+            body: body.length > 140 ? `${body.slice(0, 137)}…` : body,
+            url: this.buildNotificationUrl(meta),
+            tag: `chat-${meta.roomSlug || 'room'}-${Date.now()}`,
+            roomId: meta.roomSlug,
+          }),
+          session.deviceId
+        )
+      );
       return;
     }
 
@@ -572,7 +912,21 @@ export default {
       });
     }
 
-    const match = url.pathname.match(/^\/room\/([a-zA-Z0-9_-]{1,64})\/(ws|health|info)$/);
+    if (request.method === 'GET' && url.pathname === '/push/public-key') {
+      try {
+        const vapid = await resolveVapidKeys(env);
+        return json(
+          { ok: true, publicKey: vapid.publicKey },
+          { headers: { 'cache-control': 'no-store' } }
+        );
+      } catch {
+        return json({ ok: false, error: 'vapid_unavailable' }, { status: 500 });
+      }
+    }
+
+    const match = url.pathname.match(
+      /^\/room\/([a-zA-Z0-9_-]{1,64})\/(ws|health|info|push\/subscribe|push\/unsubscribe|push\/test)$/
+    );
     if (!match) {
       const assetRes = await env.ASSETS.fetch(request);
       if (url.pathname === '/sw.js' || url.pathname === '/manifest.webmanifest') {
@@ -594,7 +948,7 @@ export default {
     const room = match[1];
     const endpoint = match[2];
 
-    if (!room || room.length > 80) {
+    if (!room || room.length > 80 || room === VAPID_DO_NAME) {
       return json({ ok: false, error: 'invalid_room' }, { status: 400 });
     }
 
@@ -610,11 +964,34 @@ export default {
         return new Response('Method not allowed', { status: 405 });
       }
       return stub.fetch(
-        new Request(`https://room.internal/info?room=${encodeURIComponent(room)}`, {
-          method: request.method,
-          headers: request.method === 'POST' ? { 'content-type': 'application/json' } : undefined,
-          body: request.method === 'POST' ? request.body : undefined,
-        })
+        new Request(
+          `https://room.internal/info?room=${encodeURIComponent(room)}&origin=${encodeURIComponent(url.origin)}`,
+          {
+            method: request.method,
+            headers: request.method === 'POST' ? { 'content-type': 'application/json' } : undefined,
+            body: request.method === 'POST' ? request.body : undefined,
+          }
+        )
+      );
+    }
+
+    if (
+      endpoint === 'push/subscribe' ||
+      endpoint === 'push/unsubscribe' ||
+      endpoint === 'push/test'
+    ) {
+      if (request.method !== 'POST') {
+        return new Response('Method not allowed', { status: 405 });
+      }
+      return stub.fetch(
+        new Request(
+          `https://room.internal/${endpoint}?room=${encodeURIComponent(room)}&origin=${encodeURIComponent(url.origin)}`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: request.body,
+          }
+        )
       );
     }
 

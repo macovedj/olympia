@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowUpRight, Building2, Check, ChevronDown, Cloud, DoorOpen, Download, Layers3, MapPin, Presentation, Sun, Wifi, Zap } from 'lucide-react';
-import { Chat, CloudModal, Dock, InstallModal, InviteModal, ProfileModal } from './Controls';
+import { ArrowLeft, ArrowUpRight, Bell, BellRing, Building2, Check, ChevronDown, Cloud, DoorOpen, Download, Layers3, MapPin, Presentation, Sun, Volume2, VolumeX, Wifi, Zap } from 'lucide-react';
+import { Chat, CloudModal, Dock, InstallModal, InviteModal, NotificationsModal, ProfileModal } from './Controls';
 import { Lobby } from './Lobby';
 import { OfficeMap } from './OfficeMap';
 import { AvatarIcon, People } from './People';
@@ -24,7 +24,9 @@ import {
   type RoomInfo,
 } from './model';
 import { registerServiceWorker, useInstall } from './useInstall';
+import { isSoundEnabled, playSound, setSoundEnabled, subscribeSoundEnabled } from './sound';
 import { useMedia } from './useMedia';
+import { usePush } from './usePush';
 import { useRoom } from './useRoom';
 import './index.css';
 
@@ -199,7 +201,7 @@ function RoomWorkspace({
     () => ({ ...profile, ...point, ...mediaState, id: clientId, floor }),
     [profile, point, mediaState, floor]
   );
-  const room = useRoom(activeRoom.id, local);
+  const room = useRoom(activeRoom.id, local, activeRoom.title);
   const media = useMedia({
     local,
     peers: room.peers,
@@ -433,7 +435,7 @@ function App() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [toast, setToast] = useState('');
-  const [modal, setModal] = useState<'profile' | 'cloud' | 'invite' | 'install' | null>(null);
+  const [modal, setModal] = useState<'profile' | 'cloud' | 'invite' | 'install' | 'notifications' | null>(null);
   const [inviteDialog, setInviteDialog] = useState<{ url: string; title: string }>({ url: '', title: '' });
   const [floorMenu, setFloorMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -446,6 +448,40 @@ function App() {
   }, []);
 
   const pwa = useInstall(notify);
+  const push = usePush(notify);
+  const [soundOn, setSoundOn] = useState<boolean>(isSoundEnabled);
+
+  useEffect(() => subscribeSoundEnabled(() => setSoundOn(isSoundEnabled())), []);
+
+  const toggleSound = useCallback(() => {
+    const next = !isSoundEnabled();
+    setSoundEnabled(next);
+    if (next) playSound('notify', true);
+  }, []);
+
+  const notifiableRooms = useMemo(() => {
+    const map = new Map<string, RoomInfo>();
+    if (activeRoom) map.set(activeRoom.id, activeRoom);
+    if (invitedRoom && !map.has(invitedRoom.id)) {
+      const live = liveStatuses[invitedRoom.id];
+      map.set(invitedRoom.id, {
+        ...invitedRoom,
+        title: live?.title || invitedRoom.title,
+        hostName: live?.hostName || invitedRoom.hostName,
+      });
+    }
+    for (const r of savedRooms) {
+      if (!map.has(r.id)) {
+        const live = liveStatuses[r.id];
+        map.set(r.id, {
+          ...r,
+          title: live?.title || r.title,
+          hostName: live?.hostName || r.hostName,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [activeRoom, invitedRoom, liveStatuses, savedRooms]);
 
   const lobbyRoomIds = useMemo(() => {
     const ids = new Set<string>();
@@ -525,7 +561,7 @@ function App() {
       if (room.isMine) {
         void registerRoomMeta(room);
       }
-      const nextUrl = buildInviteUrl(
+      const nextUrl = `${buildInviteUrl(
         {
           id: room.id,
           title: room.title,
@@ -533,7 +569,7 @@ function App() {
           floor: room.floor,
         },
         window.location.origin
-      );
+      )}#in`;
       try {
         window.history.replaceState(null, '', nextUrl);
       } catch {}
@@ -625,7 +661,7 @@ function App() {
         window.history.replaceState(
           null,
           '',
-          buildInviteUrl(
+          `${buildInviteUrl(
             {
               id: updated.id,
               title: updated.title,
@@ -633,7 +669,7 @@ function App() {
               floor: next,
             },
             window.location.origin
-          )
+          )}#in`
         );
       } catch {}
     }
@@ -734,6 +770,34 @@ function App() {
             </div>
           )}
           <div className="header-spacer" />
+          <button
+            type="button"
+            className={`sound-button ${soundOn ? 'on' : ''}`}
+            aria-label={soundOn ? 'Mute audio chimes' : 'Unmute audio chimes'}
+            aria-pressed={soundOn}
+            title={soundOn ? 'Audio chimes on (click to mute)' : 'Audio chimes muted (click to unmute)'}
+            onClick={toggleSound}
+          >
+            {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </button>
+          <button
+            type="button"
+            className={`notify-button ${(activeRoom ? push.isSubscribed(activeRoom.id) : push.permission === 'granted' && push.subscribedRooms.length > 0) ? 'on' : ''}`}
+            aria-label="Desktop alerts and audio"
+            title="Manage desktop notifications and audio"
+            onClick={() => setModal('notifications')}
+          >
+            {(activeRoom ? push.isSubscribed(activeRoom.id) : push.permission === 'granted' && push.subscribedRooms.length > 0) ? (
+              <BellRing size={16} />
+            ) : (
+              <Bell size={16} />
+            )}
+            <span>
+              {(activeRoom ? push.isSubscribed(activeRoom.id) : push.permission === 'granted' && push.subscribedRooms.length > 0)
+                ? 'Alerts on'
+                : 'Alerts'}
+            </span>
+          </button>
           {pwa.canInstall && (
             <button
               className="install-button"
@@ -799,6 +863,9 @@ function App() {
             onCreateRoom={createOwnRoom}
             onCopyInvite={(room) => void copyInviteForRoom(room)}
             onRemoveRoom={removeSavedRoom}
+            isPushSubscribed={push.isSubscribed}
+            pushBusyRoomId={push.busyRoomId}
+            onTogglePush={(room) => void push.toggleRoom(room, profile.name)}
           />
           <footer className="workspace-footer lobby-footer">
             <span>
@@ -862,6 +929,27 @@ function App() {
               if (outcome === 'accepted' || outcome === 'dismissed') setModal(null);
             })
           }
+          close={() => setModal(null)}
+        />
+      )}
+      {hasProfile && modal === 'notifications' && (
+        <NotificationsModal
+          supported={push.supported}
+          needsIosInstall={push.needsIosInstall}
+          permission={push.permission}
+          swVersion={push.swVersion}
+          rooms={notifiableRooms}
+          isSubscribed={push.isSubscribed}
+          busyRoomId={push.busyRoomId}
+          testingRoomId={push.testingRoomId}
+          delayCountdown={push.delayCountdown}
+          testDiagnostic={push.testDiagnostic}
+          soundOn={soundOn}
+          onToggleSound={toggleSound}
+          onPreviewSound={() => playSound('notify', true)}
+          onDirectOsTest={() => push.sendDirectOsTest()}
+          onToggle={(room) => void push.toggleRoom(room, profile.name)}
+          onTest={(room, delaySeconds) => void push.sendTest(room, delaySeconds)}
           close={() => setModal(null)}
         />
       )}
