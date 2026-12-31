@@ -1215,23 +1215,13 @@ function App() {
       {hasProfile && modal === 'spotify' && (
         <SpotifyModal
           nowPlaying={spotify.nowPlaying}
-          connected={spotify.connected}
-          hasClientId={spotify.hasClientId}
-          serverConfigured={spotify.serverConfigured}
-          customClientId={spotify.customClientId}
-          onSetCustomClientId={spotify.setCustomClientId}
-          lastfmUser={spotify.lastfmUser}
-          lastfmConfigured={spotify.lastfmConfigured}
-          lastfmServerEnabled={spotify.lastfmServerEnabled}
-          customLastfmKey={spotify.customLastfmKey}
-          onSetCustomLastfmKey={spotify.setCustomLastfmKey}
-          onConnectLastfm={spotify.connectLastfm}
-          onDisconnectLastfm={spotify.disconnectLastfm}
+          extensionInstalled={spotify.extensionInstalled}
+          extensionVersion={spotify.extensionVersion}
+          extensionEnabled={spotify.extensionEnabled}
+          onSetExtensionEnabled={spotify.setExtensionEnabled}
+          onPingExtension={spotify.pingExtension}
           busy={spotify.busy}
           error={spotify.error}
-          onConnectSpotify={(override) => void spotify.connectSpotify(override)}
-          onDisconnectSpotify={spotify.disconnectSpotify}
-          onRefresh={() => void spotify.refreshNowPlaying()}
           onPasteLink={spotify.setFromSpotifyLink}
           onSetManual={spotify.setManualNowPlaying}
           onClear={spotify.clearNowPlaying}

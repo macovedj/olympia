@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Olympia Academy — Spotify Now Playing",
+  "version": "1.0.0",
+  "description": "Automatically shares your currently playing Spotify Web Player track with teammates in Olympia Academy.",
+  "permissions": ["storage"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Olympia — Spotify Now Playing",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://open.spotify.com/*"],
+      "js": ["spotify-reader.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://orbit-virtual-office.interpretations.workers.dev/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": ["olympia-bridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

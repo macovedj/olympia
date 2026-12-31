@@ -383,62 +383,34 @@ export function CalendarModal({
 
 export function SpotifyModal({
   nowPlaying,
-  connected,
-  hasClientId,
-  serverConfigured,
-  customClientId,
-  onSetCustomClientId,
-  lastfmUser,
-  lastfmConfigured,
-  lastfmServerEnabled,
-  customLastfmKey,
-  onSetCustomLastfmKey,
-  onConnectLastfm,
-  onDisconnectLastfm,
+  extensionInstalled,
+  extensionVersion,
+  extensionEnabled,
+  onSetExtensionEnabled,
+  onPingExtension,
   busy,
   error,
-  onConnectSpotify,
-  onDisconnectSpotify,
-  onRefresh,
   onPasteLink,
   onSetManual,
   onClear,
   close,
 }: {
   nowPlaying: NowPlaying | null;
-  connected: boolean;
-  hasClientId: boolean;
-  serverConfigured: boolean;
-  customClientId: string;
-  onSetCustomClientId: (val: string) => void;
-  lastfmUser: string;
-  lastfmConfigured: boolean;
-  lastfmServerEnabled: boolean;
-  customLastfmKey: string;
-  onSetCustomLastfmKey: (val: string) => void;
-  onConnectLastfm: (username: string, overrideKey?: string) => Promise<boolean>;
-  onDisconnectLastfm: () => void;
+  extensionInstalled: boolean;
+  extensionVersion: string | null;
+  extensionEnabled: boolean;
+  onSetExtensionEnabled: (enabled: boolean) => void;
+  onPingExtension: () => void;
   busy: boolean;
   error: string | null;
-  onConnectSpotify: (overrideClientId?: string) => void;
-  onDisconnectSpotify: () => void;
-  onRefresh: () => void;
   onPasteLink: (url: string) => Promise<boolean>;
   onSetManual: (title: string, artist: string, url?: string) => void;
   onClear: () => void;
   close: () => void;
 }) {
-  const [lastfmInput, setLastfmInput] = useState(lastfmUser);
-  const [showLastfmSetup, setShowLastfmSetup] = useState(!lastfmConfigured);
   const [linkInput, setLinkInput] = useState('');
   const [manualTitle, setManualTitle] = useState('');
   const [manualArtist, setManualArtist] = useState('');
-  const [showClientSetup, setShowClientSetup] = useState(!hasClientId);
-
-  const handleLastfmSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await onConnectLastfm(lastfmInput, lastfmServerEnabled ? undefined : customLastfmKey);
-  };
 
   const handleLinkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -456,7 +428,7 @@ export function SpotifyModal({
 
   return (
     <OverlayModal
-      title="Listening Status · Spotify & Last.fm"
+      title="Listening Status · Spotify"
       subtitle="Let teammates in the room see what track you’re listening to right now."
       icon={<Music size={22} />}
       close={close}
@@ -470,11 +442,7 @@ export function SpotifyModal({
           )}
           <div className="spotify-current-info">
             <span className="spotify-live-label">
-              {nowPlaying.source === 'spotify'
-                ? 'Live from Spotify'
-                : nowPlaying.source === 'lastfm'
-                  ? 'Live via Last.fm'
-                  : 'Sharing now'}
+              {nowPlaying.source === 'extension' ? 'Live via Chrome Extension' : 'Sharing now'}
             </span>
             <strong>{nowPlaying.title}</strong>
             {nowPlaying.artist && <small>{nowPlaying.artist}</small>}
@@ -486,7 +454,7 @@ export function SpotifyModal({
                 href={nowPlaying.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="Open track"
+                title="Open in Spotify"
               >
                 <ExternalLink size={14} />
               </a>
@@ -502,155 +470,66 @@ export function SpotifyModal({
 
       <div className="spotify-section">
         <div className="spotify-section-head">
-          <strong>Live Auto-Sync via Last.fm</strong>
-          {lastfmUser ? (
-            <span className="push-status-chip ok">@{lastfmUser}</span>
+          <strong>Live Auto-Sync (Chrome Extension)</strong>
+          {extensionInstalled ? (
+            <span className="push-status-chip ok">
+              {extensionEnabled ? `Connected${extensionVersion ? ` v${extensionVersion}` : ''}` : 'Paused'}
+            </span>
           ) : (
-            <span className="push-status-chip ok">Unlimited users</span>
+            <span className="push-status-chip">Unlimited users</span>
           )}
         </div>
-        {lastfmUser ? (
-          <div className="spotify-oauth-row">
-            <button type="button" className="secondary-button" onClick={onRefresh} disabled={busy}>
-              <RefreshCw size={14} /> Sync now
-            </button>
-            <button type="button" className="secondary-button" onClick={onDisconnectLastfm}>
-              <Unlink size={14} /> Disconnect @{lastfmUser}
-            </button>
-          </div>
-        ) : (
+        {extensionInstalled ? (
           <>
             <p className="spotify-hint">
-              Link your Spotify once in{' '}
-              <a
-                href="https://www.last.fm/settings/applications"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="cal-past-toggle"
-              >
-                Last.fm Settings → Applications
-              </a>
-              , then enter your Last.fm username below. Works for unlimited users (Spotify, Apple Music, YouTube Music).
+              {extensionEnabled
+                ? 'Automatically syncing whatever you play on open.spotify.com in Chrome (works in desktop PWAs too).'
+                : 'Auto-sync is paused. Click Resume to share your Spotify Web Player track again.'}
             </p>
-            <form className="spotify-inline-form" onSubmit={(e) => void handleLastfmSubmit(e)}>
-              <input
-                value={lastfmInput}
-                onChange={(e) => setLastfmInput(e.target.value)}
-                placeholder="Your Last.fm username"
-                disabled={busy}
-              />
-              <button
-                type="submit"
-                className="primary-button spotify-connect-btn"
-                disabled={!lastfmInput.trim() || !lastfmConfigured || busy}
-              >
-                Connect
-              </button>
-            </form>
-            {!lastfmServerEnabled && (
-              <div className="spotify-setup-box">
-                <button
-                  type="button"
-                  className="cal-past-toggle"
-                  onClick={() => setShowLastfmSetup((v) => !v)}
-                >
-                  {showLastfmSetup ? 'Hide' : 'Configure'} Last.fm API Key
-                </button>
-                {showLastfmSetup && (
-                  <div className="spotify-setup-body">
-                    <p>
-                      Get a free instant API key at{' '}
-                      <a
-                        href="https://www.last.fm/api/account/create"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="cal-past-toggle"
-                      >
-                        last.fm/api/account/create
-                      </a>
-                      , then run <code>npx wrangler secret put LASTFM_API_KEY</code> (or paste it here to test):
-                    </p>
-                    <input
-                      value={customLastfmKey}
-                      onChange={(e) => onSetCustomLastfmKey(e.target.value)}
-                      placeholder="Paste Last.fm API key (optional local test)"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-
-      <div className="spotify-section">
-        <div className="spotify-section-head">
-          <strong>Direct Spotify Login (OAuth PKCE)</strong>
-          {connected ? (
-            <span className="push-status-chip ok">Connected</span>
-          ) : (
-            <span className="push-status-chip">{hasClientId ? 'Ready' : 'Needs Client ID'}</span>
-          )}
-        </div>
-        {connected ? (
-          <div className="spotify-oauth-row">
-            <button type="button" className="secondary-button" onClick={onRefresh} disabled={busy}>
-              <RefreshCw size={14} /> Sync now
-            </button>
-            <button type="button" className="secondary-button" onClick={onDisconnectSpotify}>
-              <Unlink size={14} /> Disconnect Spotify
-            </button>
-          </div>
-        ) : (
-          <>
-            <p className="spotify-hint">
-              Automatically updates your avatar every 15s with your currently playing Spotify track.
-            </p>
-            {hasClientId && (
+            <div className="spotify-oauth-row">
               <button
                 type="button"
-                className="primary-button spotify-connect-btn"
-                onClick={() => onConnectSpotify()}
-                disabled={busy}
+                className={extensionEnabled ? 'secondary-button' : 'primary-button spotify-connect-btn'}
+                onClick={() => onSetExtensionEnabled(!extensionEnabled)}
               >
-                <Music size={15} /> Connect Spotify
+                {extensionEnabled ? <Unlink size={14} /> : <RefreshCw size={14} />}
+                {extensionEnabled ? 'Pause sharing' : 'Resume sharing'}
               </button>
-            )}
-            {!serverConfigured && (
-              <div className="spotify-setup-box">
-                <button
-                  type="button"
-                  className="cal-past-toggle"
-                  onClick={() => setShowClientSetup((v) => !v)}
-                >
-                  {showClientSetup ? 'Hide' : 'Configure'} Spotify Client ID
-                </button>
-                {showClientSetup && (
-                  <div className="spotify-setup-body">
-                    <p>
-                      Create a free app at <code>developer.spotify.com/dashboard</code>, add redirect URI{' '}
-                      <code>{window.location.origin}/</code>, then set <code>SPOTIFY_CLIENT_ID</code> on Cloudflare
-                      or paste it here:
-                    </p>
-                    <div className="spotify-inline-form">
-                      <input
-                        value={customClientId}
-                        onChange={(e) => onSetCustomClientId(e.target.value)}
-                        placeholder="Paste Spotify Client ID"
-                      />
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        disabled={!customClientId.trim() || busy}
-                        onClick={() => onConnectSpotify(customClientId)}
-                      >
-                        Connect
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
+              <a
+                className="secondary-button"
+                href="https://open.spotify.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink size={14} /> Open Spotify Web
+              </a>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="spotify-hint">
+              Install the lightweight Olympia Chrome extension to auto-sync your <code>open.spotify.com</code> tab — no
+              Spotify API limits, no extra accounts, works for unlimited users.
+            </p>
+            <div className="spotify-oauth-row">
+              <a
+                className="primary-button spotify-connect-btn"
+                href="/olympia-spotify-extension.zip"
+                download="olympia-spotify-extension.zip"
+              >
+                <Download size={15} /> Download Chrome Extension (.zip)
+              </a>
+              <button type="button" className="secondary-button" onClick={onPingExtension}>
+                <RefreshCw size={14} /> Check again
+              </button>
+            </div>
+            <div className="spotify-setup-body">
+              <p>
+                <strong>Quick install:</strong> 1) Unzip the download · 2) Open <code>chrome://extensions</code> and
+                enable <strong>Developer mode</strong> · 3) Click <strong>Load unpacked</strong> and pick the unzipped
+                folder · 4) Play a song on <code>open.spotify.com</code>.
+              </p>
+            </div>
           </>
         )}
       </div>
@@ -658,7 +537,7 @@ export function SpotifyModal({
       <div className="spotify-section">
         <div className="spotify-section-head">
           <strong>Paste a Spotify Track Link</strong>
-          <span className="push-status-chip ok">Works instantly</span>
+          <span className="push-status-chip ok">Works on mobile too</span>
         </div>
         <form className="spotify-inline-form" onSubmit={(e) => void handleLinkSubmit(e)}>
           <input

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Olympia — Spotify Now Playing</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 300px;
+      padding: 14px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #141520;
+      color: #f1eef9;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 13.5px;
+    }
+    .brand img { width: 22px; height: 22px; border-radius: 6px; }
+    .pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #232438;
+      border: 1px solid #3c3a56;
+      color: #b7b0cc;
+    }
+    .pill.live {
+      background: #163022;
+      border-color: #2f704c;
+      color: #8df0b4;
+    }
+    .card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid #33334a;
+      background: #1b1c2b;
+      margin-bottom: 12px;
+    }
+    .card.live {
+      border-color: #2d6c49;
+      background: #14281d;
+    }
+    .art {
+      width: 42px;
+      height: 42px;
+      border-radius: 7px;
+      object-fit: cover;
+      background: #25263a;
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      color: #1ed760;
+      flex-shrink: 0;
+    }
+    .meta { min-width: 0; flex: 1; }
+    .meta strong, .meta small {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .meta strong { font-size: 13px; color: #f6f3fd; }
+    .meta small { font-size: 11.5px; color: #a7a1be; margin-top: 2px; }
+    .actions { display: grid; gap: 7px; }
+    button, a.btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      height: 34px;
+      border-radius: 8px;
+      border: 1px solid #3b3954;
+      background: #242438;
+      color: #ece6fa;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    button:hover, a.btn:hover { background: #2e2d47; border-color: #5d5385; }
+    button.primary {
+      background: #1db954;
+      border-color: #1ed760;
+      color: #08180e;
+    }
+    button.primary:hover { background: #22cf5f; }
+    .foot {
+      margin-top: 10px;
+      font-size: 10.5px;
+      color: #8f89a8;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div class="brand">
+      <img src="icons/icon-48.png" alt="" />
+      <span>Olympia Now Playing</span>
+    </div>
+    <span id="statusPill" class="pill">Idle</span>
+  </div>
+
+  <div id="trackCard" class="card">
+    <div id="artWrap" class="art">♪</div>
+    <div class="meta">
+      <strong id="trackTitle">Nothing playing</strong>
+      <small id="trackArtist">Play a song on open.spotify.com</small>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button id="toggleBtn" type="button">Pause sharing</button>
+    <a class="btn" href="https://open.spotify.com/" target="_blank" rel="noopener">Open Spotify Web Player</a>
+    <a class="btn" href="https://orbit-virtual-office.interpretations.workers.dev/" target="_blank" rel="noopener">Open Olympia Academy</a>
+  </div>
+
+  <p class="foot">
+    Reads only your active open.spotify.com tab and syncs it to Olympia Academy.
+  </p>
+
+  <script src="popup.js"></script>
+</body>
+</html>
