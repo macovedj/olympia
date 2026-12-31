@@ -5,7 +5,7 @@ export type NowPlaying = {
   artist: string;
   url?: string;
   albumArt?: string;
-  source: 'spotify' | 'link';
+  source: 'spotify' | 'lastfm' | 'link';
   isPlaying: boolean;
   updatedAt: number;
 };

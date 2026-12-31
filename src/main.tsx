@@ -1220,6 +1220,13 @@ function App() {
           serverConfigured={spotify.serverConfigured}
           customClientId={spotify.customClientId}
           onSetCustomClientId={spotify.setCustomClientId}
+          lastfmUser={spotify.lastfmUser}
+          lastfmConfigured={spotify.lastfmConfigured}
+          lastfmServerEnabled={spotify.lastfmServerEnabled}
+          customLastfmKey={spotify.customLastfmKey}
+          onSetCustomLastfmKey={spotify.setCustomLastfmKey}
+          onConnectLastfm={spotify.connectLastfm}
+          onDisconnectLastfm={spotify.disconnectLastfm}
           busy={spotify.busy}
           error={spotify.error}
           onConnectSpotify={(override) => void spotify.connectSpotify(override)}

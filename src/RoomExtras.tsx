@@ -388,6 +388,13 @@ export function SpotifyModal({
   serverConfigured,
   customClientId,
   onSetCustomClientId,
+  lastfmUser,
+  lastfmConfigured,
+  lastfmServerEnabled,
+  customLastfmKey,
+  onSetCustomLastfmKey,
+  onConnectLastfm,
+  onDisconnectLastfm,
   busy,
   error,
   onConnectSpotify,
@@ -404,6 +411,13 @@ export function SpotifyModal({
   serverConfigured: boolean;
   customClientId: string;
   onSetCustomClientId: (val: string) => void;
+  lastfmUser: string;
+  lastfmConfigured: boolean;
+  lastfmServerEnabled: boolean;
+  customLastfmKey: string;
+  onSetCustomLastfmKey: (val: string) => void;
+  onConnectLastfm: (username: string, overrideKey?: string) => Promise<boolean>;
+  onDisconnectLastfm: () => void;
   busy: boolean;
   error: string | null;
   onConnectSpotify: (overrideClientId?: string) => void;
@@ -414,10 +428,17 @@ export function SpotifyModal({
   onClear: () => void;
   close: () => void;
 }) {
+  const [lastfmInput, setLastfmInput] = useState(lastfmUser);
+  const [showLastfmSetup, setShowLastfmSetup] = useState(!lastfmConfigured);
   const [linkInput, setLinkInput] = useState('');
   const [manualTitle, setManualTitle] = useState('');
   const [manualArtist, setManualArtist] = useState('');
   const [showClientSetup, setShowClientSetup] = useState(!hasClientId);
+
+  const handleLastfmSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onConnectLastfm(lastfmInput, lastfmServerEnabled ? undefined : customLastfmKey);
+  };
 
   const handleLinkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -435,7 +456,7 @@ export function SpotifyModal({
 
   return (
     <OverlayModal
-      title="Listening Status · Spotify"
+      title="Listening Status · Spotify & Last.fm"
       subtitle="Let teammates in the room see what track you’re listening to right now."
       icon={<Music size={22} />}
       close={close}
@@ -449,7 +470,11 @@ export function SpotifyModal({
           )}
           <div className="spotify-current-info">
             <span className="spotify-live-label">
-              {nowPlaying.source === 'spotify' ? 'Live from Spotify' : 'Sharing now'}
+              {nowPlaying.source === 'spotify'
+                ? 'Live from Spotify'
+                : nowPlaying.source === 'lastfm'
+                  ? 'Live via Last.fm'
+                  : 'Sharing now'}
             </span>
             <strong>{nowPlaying.title}</strong>
             {nowPlaying.artist && <small>{nowPlaying.artist}</small>}
@@ -461,7 +486,7 @@ export function SpotifyModal({
                 href={nowPlaying.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="Open in Spotify"
+                title="Open track"
               >
                 <ExternalLink size={14} />
               </a>
@@ -477,7 +502,90 @@ export function SpotifyModal({
 
       <div className="spotify-section">
         <div className="spotify-section-head">
-          <strong>Live Spotify Sync (OAuth PKCE)</strong>
+          <strong>Live Auto-Sync via Last.fm</strong>
+          {lastfmUser ? (
+            <span className="push-status-chip ok">@{lastfmUser}</span>
+          ) : (
+            <span className="push-status-chip ok">Unlimited users</span>
+          )}
+        </div>
+        {lastfmUser ? (
+          <div className="spotify-oauth-row">
+            <button type="button" className="secondary-button" onClick={onRefresh} disabled={busy}>
+              <RefreshCw size={14} /> Sync now
+            </button>
+            <button type="button" className="secondary-button" onClick={onDisconnectLastfm}>
+              <Unlink size={14} /> Disconnect @{lastfmUser}
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="spotify-hint">
+              Link your Spotify once in{' '}
+              <a
+                href="https://www.last.fm/settings/applications"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="cal-past-toggle"
+              >
+                Last.fm Settings → Applications
+              </a>
+              , then enter your Last.fm username below. Works for unlimited users (Spotify, Apple Music, YouTube Music).
+            </p>
+            <form className="spotify-inline-form" onSubmit={(e) => void handleLastfmSubmit(e)}>
+              <input
+                value={lastfmInput}
+                onChange={(e) => setLastfmInput(e.target.value)}
+                placeholder="Your Last.fm username"
+                disabled={busy}
+              />
+              <button
+                type="submit"
+                className="primary-button spotify-connect-btn"
+                disabled={!lastfmInput.trim() || !lastfmConfigured || busy}
+              >
+                Connect
+              </button>
+            </form>
+            {!lastfmServerEnabled && (
+              <div className="spotify-setup-box">
+                <button
+                  type="button"
+                  className="cal-past-toggle"
+                  onClick={() => setShowLastfmSetup((v) => !v)}
+                >
+                  {showLastfmSetup ? 'Hide' : 'Configure'} Last.fm API Key
+                </button>
+                {showLastfmSetup && (
+                  <div className="spotify-setup-body">
+                    <p>
+                      Get a free instant API key at{' '}
+                      <a
+                        href="https://www.last.fm/api/account/create"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="cal-past-toggle"
+                      >
+                        last.fm/api/account/create
+                      </a>
+                      , then run <code>npx wrangler secret put LASTFM_API_KEY</code> (or paste it here to test):
+                    </p>
+                    <input
+                      value={customLastfmKey}
+                      onChange={(e) => onSetCustomLastfmKey(e.target.value)}
+                      placeholder="Paste Last.fm API key (optional local test)"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="spotify-section">
+        <div className="spotify-section-head">
+          <strong>Direct Spotify Login (OAuth PKCE)</strong>
           {connected ? (
             <span className="push-status-chip ok">Connected</span>
           ) : (

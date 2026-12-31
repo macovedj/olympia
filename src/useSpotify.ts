@@ -5,6 +5,8 @@ const SPOTIFY_TOKEN_KEY = 'olympia-spotify-token-v1';
 const SPOTIFY_VERIFIER_KEY = 'olympia-spotify-pkce-v1';
 const SPOTIFY_MANUAL_KEY = 'olympia-now-playing-manual-v1';
 const SPOTIFY_CLIENT_OVERRIDE_KEY = 'olympia-spotify-client-id-v1';
+const LASTFM_USER_KEY = 'olympia-lastfm-user-v1';
+const LASTFM_KEY_OVERRIDE_KEY = 'olympia-lastfm-key-v1';
 
 type StoredSpotifyAuth = {
   accessToken: string;
@@ -92,6 +94,22 @@ function loadClientIdOverride(): string {
   }
 }
 
+function loadLastfmUser(): string {
+  try {
+    return (localStorage.getItem(LASTFM_USER_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function loadLastfmKeyOverride(): string {
+  try {
+    return (localStorage.getItem(LASTFM_KEY_OVERRIDE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 export function useSpotify(notify?: (text: string) => void) {
   const envClientId =
     ((import.meta as { env?: Record<string, string> }).env?.VITE_SPOTIFY_CLIENT_ID || '').trim();
@@ -100,18 +118,27 @@ export function useSpotify(notify?: (text: string) => void) {
   const [customClientId, setCustomClientIdState] = useState<string>(() => loadClientIdOverride());
   const [auth, setAuth] = useState<StoredSpotifyAuth | null>(() => loadStoredAuth());
   const [liveTrack, setLiveTrack] = useState<NowPlaying | null>(null);
+  const [lastfmServerEnabled, setLastfmServerEnabled] = useState(false);
+  const [lastfmUser, setLastfmUserState] = useState<string>(() => loadLastfmUser());
+  const [customLastfmKey, setCustomLastfmKeyState] = useState<string>(() => loadLastfmKeyOverride());
+  const [lastfmTrack, setLastfmTrack] = useState<NowPlaying | null>(null);
   const [manualTrack, setManualTrack] = useState<NowPlaying | null>(() => loadManualTrack());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const authRef = useRef(auth);
   authRef.current = auth;
+  const lastfmUserRef = useRef(lastfmUser);
+  lastfmUserRef.current = lastfmUser;
+  const customLastfmKeyRef = useRef(customLastfmKey);
+  customLastfmKeyRef.current = customLastfmKey;
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
 
   const effectiveClientId = serverClientId || customClientId;
   const connected = auth !== null;
-  const nowPlaying: NowPlaying | null = liveTrack ?? manualTrack;
+  const lastfmConfigured = lastfmServerEnabled || Boolean(customLastfmKey);
+  const nowPlaying: NowPlaying | null = liveTrack ?? lastfmTrack ?? manualTrack;
 
   const setCustomClientId = useCallback((val: string) => {
     const clean = val.trim();
@@ -124,7 +151,18 @@ export function useSpotify(notify?: (text: string) => void) {
     }
   }, []);
 
-  // Fetch optional Worker-configured SPOTIFY_CLIENT_ID
+  const setCustomLastfmKey = useCallback((val: string) => {
+    const clean = val.trim();
+    setCustomLastfmKeyState(clean);
+    try {
+      if (clean) localStorage.setItem(LASTFM_KEY_OVERRIDE_KEY, clean);
+      else localStorage.removeItem(LASTFM_KEY_OVERRIDE_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Fetch optional Worker-configured SPOTIFY_CLIENT_ID and LASTFM_API_KEY availability
   useEffect(() => {
     let cancelled = false;
     fetch('/spotify/config', { cache: 'no-store' })
@@ -132,6 +170,14 @@ export function useSpotify(notify?: (text: string) => void) {
       .then((data: { clientId?: string | null } | null) => {
         if (!cancelled && data?.clientId) {
           setServerClientId(data.clientId);
+        }
+      })
+      .catch(() => {});
+    fetch('/lastfm/config', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { enabled?: boolean } | null) => {
+        if (!cancelled && data?.enabled) {
+          setLastfmServerEnabled(true);
         }
       })
       .catch(() => {});
@@ -392,6 +438,104 @@ export function useSpotify(notify?: (text: string) => void) {
     notifyRef.current?.('Disconnected Spotify');
   }, []);
 
+  const pollLastfm = useCallback(async (overrideUser?: string, overrideKey?: string): Promise<boolean> => {
+    const user = (overrideUser ?? lastfmUserRef.current).trim();
+    if (!user) {
+      setLastfmTrack(null);
+      return false;
+    }
+    const key = (overrideKey ?? customLastfmKeyRef.current).trim();
+    const params = new URLSearchParams({ user });
+    if (key) params.set('apiKey', key);
+    try {
+      const res = await fetch(`/lastfm/now-playing?${params.toString()}`, { cache: 'no-store' });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        nowPlaying?: NowPlaying | null;
+      };
+      if (!res.ok || !data.ok) {
+        if (overrideUser) {
+          setError(data.error || 'Could not verify that Last.fm username.');
+        }
+        return false;
+      }
+      setLastfmTrack(data.nowPlaying ?? null);
+      if (overrideUser) setError(null);
+      return true;
+    } catch {
+      if (overrideUser) setError('Could not reach Last.fm right now.');
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!lastfmUser) {
+      setLastfmTrack(null);
+      return;
+    }
+    void pollLastfm();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pollLastfm();
+      }
+    }, 15_000);
+    const onFocus = () => void pollLastfm();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [lastfmUser, customLastfmKey, lastfmServerEnabled, pollLastfm]);
+
+  const connectLastfm = useCallback(
+    async (rawUser: string, overrideKey?: string): Promise<boolean> => {
+      const clean = rawUser.trim();
+      if (!/^[a-zA-Z0-9_-]{2,32}$/.test(clean)) {
+        setError('Enter a valid Last.fm username (letters, numbers, _ or -).');
+        return false;
+      }
+      if (overrideKey !== undefined) {
+        setCustomLastfmKey(overrideKey);
+      }
+      setBusy(true);
+      setError(null);
+      try {
+        const ok = await pollLastfm(clean, overrideKey);
+        if (!ok) return false;
+        setLastfmUserState(clean);
+        try {
+          localStorage.setItem(LASTFM_USER_KEY, clean);
+        } catch {
+          // ignore
+        }
+        notifyRef.current?.(`Connected Last.fm (@${clean})`);
+        return true;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pollLastfm, setCustomLastfmKey]
+  );
+
+  const disconnectLastfm = useCallback(() => {
+    setLastfmUserState('');
+    setLastfmTrack(null);
+    try {
+      localStorage.removeItem(LASTFM_USER_KEY);
+    } catch {
+      // ignore
+    }
+    notifyRef.current?.('Disconnected Last.fm');
+  }, []);
+
+  const refreshNowPlaying = useCallback(async () => {
+    await Promise.all([
+      authRef.current ? pollCurrentlyPlaying() : Promise.resolve(),
+      lastfmUserRef.current ? pollLastfm() : Promise.resolve(),
+    ]);
+  }, [pollCurrentlyPlaying, pollLastfm]);
+
   const setFromSpotifyLink = useCallback(async (rawUrl: string): Promise<boolean> => {
     const trimmed = rawUrl.trim();
     if (!trimmed) return false;
@@ -452,6 +596,7 @@ export function useSpotify(notify?: (text: string) => void) {
     saveManualTrack(null);
     setManualTrack(null);
     setLiveTrack(null);
+    setLastfmTrack(null);
     setError(null);
   }, []);
 
@@ -462,11 +607,18 @@ export function useSpotify(notify?: (text: string) => void) {
     serverConfigured: Boolean(serverClientId),
     customClientId,
     setCustomClientId,
+    lastfmUser,
+    lastfmConfigured,
+    lastfmServerEnabled,
+    customLastfmKey,
+    setCustomLastfmKey,
+    connectLastfm,
+    disconnectLastfm,
     busy,
     error,
     connectSpotify,
     disconnectSpotify,
-    refreshNowPlaying: pollCurrentlyPlaying,
+    refreshNowPlaying,
     setFromSpotifyLink,
     setManualNowPlaying,
     clearNowPlaying,

@@ -105,6 +105,7 @@ export interface Env {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   SPOTIFY_CLIENT_ID?: string;
+  LASTFM_API_KEY?: string;
 }
 
 const VAPID_DO_NAME = '__olympia_vapid__';
@@ -208,7 +209,8 @@ function validateNowPlaying(value: unknown): NowPlaying | null {
   const title = asSafeString(value.title, 120);
   const artist = typeof value.artist === 'string' && value.artist.trim().length <= 120 ? value.artist.trim() : '';
   if (!title) return null;
-  const source = value.source === 'spotify' ? 'spotify' : 'link';
+  const source: NowPlaying['source'] =
+    value.source === 'spotify' ? 'spotify' : value.source === 'lastfm' ? 'lastfm' : 'link';
   const isPlaying = typeof value.isPlaying === 'boolean' ? value.isPlaying : true;
   const updatedAt = isFiniteNumber(value.updatedAt) ? value.updatedAt : Date.now();
   return {
@@ -1701,6 +1703,103 @@ export default {
         );
       } catch {
         return json({ ok: false, error: 'Failed to contact Spotify.' }, { status: 502 });
+      }
+    }
+
+    if (request.method === 'GET' && url.pathname === '/lastfm/config') {
+      const apiKey = env.LASTFM_API_KEY?.trim() || '';
+      return json(
+        { ok: true, enabled: Boolean(apiKey) },
+        { headers: { 'cache-control': 'no-store' } }
+      );
+    }
+
+    if (request.method === 'GET' && url.pathname === '/lastfm/now-playing') {
+      const rawUser = (url.searchParams.get('user') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{2,32}$/.test(rawUser)) {
+        return json({ ok: false, error: 'Please enter a valid Last.fm username.' }, { status: 400 });
+      }
+      const apiKey = env.LASTFM_API_KEY?.trim() || (url.searchParams.get('apiKey') || '').trim();
+      if (!apiKey) {
+        return json(
+          { ok: false, error: 'LASTFM_API_KEY is not configured on the server yet.' },
+          { status: 503 }
+        );
+      }
+      try {
+        const apiUrl =
+          `https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks` +
+          `&user=${encodeURIComponent(rawUser)}&api_key=${encodeURIComponent(apiKey)}&format=json&limit=1`;
+        const res = await fetch(apiUrl, {
+          headers: { 'user-agent': 'OlympiaAcademy/1.0' },
+        });
+        const data = (await res.json()) as {
+          error?: number;
+          message?: string;
+          recenttracks?: {
+            track?: Array<{
+              name?: string;
+              artist?: { '#text'?: string; name?: string };
+              url?: string;
+              image?: Array<{ '#text'?: string; size?: string }>;
+              '@attr'?: { nowplaying?: string };
+            }> | {
+              name?: string;
+              artist?: { '#text'?: string; name?: string };
+              url?: string;
+              image?: Array<{ '#text'?: string; size?: string }>;
+              '@attr'?: { nowplaying?: string };
+            };
+          };
+        };
+        if (data.error) {
+          const status = data.error === 6 ? 404 : data.error === 10 ? 401 : 502;
+          return json(
+            { ok: false, error: data.message || 'Last.fm returned an error.' },
+            { status, headers: { 'cache-control': 'no-store' } }
+          );
+        }
+        const rawTracks = data.recenttracks?.track;
+        const first = Array.isArray(rawTracks) ? rawTracks[0] : rawTracks;
+        if (!first || first['@attr']?.nowplaying !== 'true' || !first.name) {
+          return json(
+            { ok: true, nowPlaying: null },
+            { headers: { 'cache-control': 'no-store' } }
+          );
+        }
+        const title = first.name.trim().slice(0, 120);
+        const artist = (first.artist?.['#text'] || first.artist?.name || '').trim().slice(0, 120);
+        const trackUrl = asSafeHttpsUrl(first.url, 320);
+        const images = Array.isArray(first.image) ? first.image : [];
+        const preferred =
+          images.find((i) => i.size === 'large' && i['#text']) ||
+          images.find((i) => i.size === 'medium' && i['#text']) ||
+          images.find((i) => i['#text']);
+        const rawArt = preferred?.['#text']?.trim();
+        const albumArt =
+          rawArt && !rawArt.includes('2a96cbd8b46e442fc41c2b86b821562f')
+            ? asSafeHttpsUrl(rawArt, 400)
+            : undefined;
+        return json(
+          {
+            ok: true,
+            nowPlaying: {
+              title,
+              artist,
+              url: trackUrl,
+              albumArt,
+              source: 'lastfm',
+              isPlaying: true,
+              updatedAt: Date.now(),
+            } satisfies NowPlaying,
+          },
+          { headers: { 'cache-control': 'no-store' } }
+        );
+      } catch {
+        return json(
+          { ok: false, error: 'Failed to contact Last.fm.' },
+          { status: 502, headers: { 'cache-control': 'no-store' } }
+        );
       }
     }
 

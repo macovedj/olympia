@@ -207,7 +207,7 @@
 .spotify-connect-btn{background:#1db954!important;color:#08160d!important;border-color:#1ed760!important}
 .spotify-oauth-row{display:flex;gap:8px;flex-wrap:wrap}
 .spotify-inline-form{display:flex;gap:7px}
-.spotify-inline-form input,.spotify-manual-form input{flex:1;min-width:0;height:35px;padding:0 10px;border-radius:8px;border:1px solid #393950;background:#222334;color:#f1eef7;font-size:12.5px}
+.spotify-inline-form input,.spotify-manual-form input,.spotify-setup-body input{flex:1;min-width:0;height:35px;padding:0 10px;border-radius:8px;border:1px solid #393950;background:#222334;color:#f1eef7;font-size:12.5px}
 .spotify-manual-form{display:grid;grid-template-columns:1fr 1fr auto;gap:7px}
 .spotify-setup-box{margin-top:2px}
 .spotify-setup-body{display:grid;gap:8px;font-size:11.5px;color:#b2acc8;line-height:1.5}
