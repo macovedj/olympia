@@ -292,6 +292,23 @@ function RoomWorkspace({
     [media, room]
   );
 
+  // If the user tapped "Answer" directly on a mobile push notification (`?call=<id>&autoAccept=1`),
+  // accept automatically once the ringing call hydrates from `snapshot.call`.
+  const autoAcceptedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const call = room.call;
+    if (!call || call.status !== 'ringing' || call.calleeId !== local.id) return;
+    const params = new URLSearchParams(location.search);
+    if (params.get('autoAccept') === '1' && params.get('call') === call.id && autoAcceptedRef.current !== call.id) {
+      autoAcceptedRef.current = call.id;
+      handleAcceptCall(call.id);
+      params.delete('autoAccept');
+      params.delete('call');
+      const nextQs = params.toString();
+      history.replaceState(null, '', `${location.pathname}${nextQs ? `?${nextQs}` : ''}${location.hash}`);
+    }
+  }, [room.call, local.id, handleAcceptCall]);
+
   useEffect(() => {
     onModeChange(room.mode);
   }, [room.mode, onModeChange]);

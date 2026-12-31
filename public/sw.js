@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olympia-pwa-v5';
+const CACHE_NAME = 'olympia-pwa-v6';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -179,7 +179,12 @@ self.addEventListener('push', (event) => {
           vibrate: isCall
             ? [400, 180, 400, 180, 400, 500, 400, 180, 400]
             : [140, 80, 140],
-          data: { url: data.url || '/', kind: data.kind || '', callId: data.callId || '' },
+          data: {
+            url: data.url || '/',
+            kind: data.kind || '',
+            callId: data.callId || '',
+            roomId: data.roomId || '',
+          },
         };
         if (isCall) {
           notifOpts.actions = [
@@ -212,11 +217,25 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const notifData = event.notification.data || {};
   if (event.action === 'decline') {
+    if (notifData.roomId && notifData.callId) {
+      event.waitUntil(
+        fetch(`/room/${encodeURIComponent(notifData.roomId)}/call/decline`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ callId: notifData.callId }),
+        }).catch(() => {}),
+      );
+    }
     return;
   }
-  const targetPath = (event.notification.data && event.notification.data.url) || '/';
-  const targetUrl = new URL(targetPath, self.location.origin).href;
+  const targetPath = notifData.url || '/';
+  const targetUrlObj = new URL(targetPath, self.location.origin);
+  if (event.action === 'answer' && notifData.callId) {
+    targetUrlObj.searchParams.set('autoAccept', '1');
+  }
+  const targetUrl = targetUrlObj.href;
 
   event.waitUntil(
     (async () => {

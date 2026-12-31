@@ -62,6 +62,16 @@ type StoredRoomMember = {
   lastSeenAt: number;
 };
 
+type RingJob = {
+  callId: string;
+  targetDeviceId: string;
+  callerDeviceId?: string;
+  pulsesSent: number;
+};
+
+const MAX_RING_PULSES = 6;
+const RING_PULSE_INTERVAL_MS = 3500;
+
 type IceServer = {
   urls: string | string[];
   username?: string;
@@ -284,6 +294,7 @@ export class OfficeRoom {
   private members: Record<string, StoredRoomMember> = {};
   private membersLoaded = false;
   private callsLoaded = false;
+  private ringJobs = new Map<string, RingJob>();
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -401,13 +412,15 @@ export class OfficeRoom {
     if (this.callsLoaded) return this.calls;
     this.callsLoaded = true;
     try {
-      const stored = await this.state.storage.get<Record<string, CallInfo>>('calls');
+      const [stored, storedRings] = await Promise.all([
+        this.state.storage.get<Record<string, CallInfo>>('calls'),
+        this.state.storage.get<Record<string, RingJob>>('ring_jobs'),
+      ]);
       if (stored && isRecord(stored)) {
         const now = Date.now();
         let pruned = false;
         for (const [id, call] of Object.entries(stored)) {
           if (!call || typeof call.id !== 'string') continue;
-          // Drop stale ringing calls older than 2 minutes or calls whose caller is gone
           if (
             (call.status === 'ringing' && now - call.startedAt > 120_000) ||
             !this.peersById.has(call.callerId)
@@ -416,6 +429,13 @@ export class OfficeRoom {
             continue;
           }
           this.calls.set(id, call);
+        }
+        if (storedRings && isRecord(storedRings)) {
+          for (const [id, job] of Object.entries(storedRings)) {
+            if (this.calls.has(id) && job && typeof job.targetDeviceId === 'string') {
+              this.ringJobs.set(id, job);
+            }
+          }
         }
         if (pruned) {
           this.persistCalls();
@@ -432,11 +452,88 @@ export class OfficeRoom {
     for (const [id, call] of this.calls.entries()) {
       obj[id] = call;
     }
+    const rings: Record<string, RingJob> = {};
+    for (const [id, job] of this.ringJobs.entries()) {
+      if (this.calls.has(id)) {
+        rings[id] = job;
+      } else {
+        this.ringJobs.delete(id);
+      }
+    }
     this.state.waitUntil(
-      this.state.storage.put('calls', obj).catch(() => {
+      Promise.all([
+        this.state.storage.put('calls', obj),
+        this.state.storage.put('ring_jobs', rings),
+      ]).catch(() => {
         // storage unavailable
       })
     );
+  }
+
+  private scheduleNextRingAlarm(): void {
+    const hasPending = Array.from(this.ringJobs.values()).some(
+      (job) => job.pulsesSent < MAX_RING_PULSES && this.calls.get(job.callId)?.status === 'ringing'
+    );
+    if (!hasPending) return;
+    if (typeof this.state.storage.setAlarm === 'function') {
+      this.state.waitUntil(
+        this.state.storage.setAlarm(Date.now() + RING_PULSE_INTERVAL_MS).catch(() => {})
+      );
+    }
+  }
+
+  private clearRingJob(callId: string): void {
+    this.ringJobs.delete(callId);
+  }
+
+  async alarm(): Promise<void> {
+    await Promise.all([this.loadMembers(), this.loadPushSubs(), this.loadCalls()]);
+    let anyMore = false;
+    let changed = false;
+
+    for (const [callId, job] of Array.from(this.ringJobs.entries())) {
+      const call = this.calls.get(callId);
+      if (
+        !call ||
+        call.status !== 'ringing' ||
+        !this.peersById.has(call.callerId) ||
+        job.pulsesSent >= MAX_RING_PULSES
+      ) {
+        this.ringJobs.delete(callId);
+        changed = true;
+        continue;
+      }
+
+      job.pulsesSent += 1;
+      changed = true;
+      await this.notifyRoomSubscribers(
+        (meta, roomTitle) => ({
+          title: `${call.callerName} is calling you`,
+          body: `Ringing… Tap to answer in ${roomTitle}.`,
+          url: this.buildNotificationUrl(meta, call.id),
+          tag: `call-${call.id}`,
+          roomId: meta.roomSlug,
+          force: true,
+          kind: 'call',
+          callId: call.id,
+        }),
+        job.callerDeviceId,
+        job.targetDeviceId
+      );
+
+      if (job.pulsesSent < MAX_RING_PULSES) {
+        anyMore = true;
+      } else {
+        this.ringJobs.delete(callId);
+      }
+    }
+
+    if (changed) {
+      this.persistCalls();
+    }
+    if (anyMore && typeof this.state.storage.setAlarm === 'function') {
+      await this.state.storage.setAlarm(Date.now() + RING_PULSE_INTERVAL_MS).catch(() => {});
+    }
   }
 
   private currentMembers(): RoomMember[] {
@@ -745,6 +842,32 @@ export class OfficeRoom {
       );
     }
 
+    if (url.pathname.endsWith('/call/decline')) {
+      if (request.method !== 'POST') {
+        return new Response('Method not allowed', { status: 405 });
+      }
+      await this.loadCalls();
+      let body: unknown = null;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ ok: false, error: 'invalid_json' }, { status: 400 });
+      }
+      const callId = isRecord(body) ? asSafeString(body.callId, 80) : null;
+      if (!callId) {
+        return json({ ok: false, error: 'invalid_call_id' }, { status: 400 });
+      }
+      const call = this.calls.get(callId);
+      if (call && call.status === 'ringing') {
+        this.calls.delete(callId);
+        this.clearRingJob(callId);
+        this.persistCalls();
+        this.sendCallState(call.callerId, null, 'declined');
+        this.sendCallState(call.calleeId, null, 'declined');
+      }
+      return json({ ok: true }, { headers: { 'cache-control': 'no-store' } });
+    }
+
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected websocket upgrade', { status: 426 });
     }
@@ -906,11 +1029,14 @@ export class OfficeRoom {
     this.recordMember(avatar, session.deviceId);
 
     const existingCall = this.findUserCall(avatar.id);
-    if (existingCall && existingCall.status === 'ringing' && existingCall.calleeId === avatar.id && existingCall.calleeOffline) {
-      const updatedCall: CallInfo = { ...existingCall, calleeOffline: false };
-      this.calls.set(updatedCall.id, updatedCall);
+    if (existingCall && existingCall.status === 'ringing' && existingCall.calleeId === avatar.id) {
+      this.clearRingJob(existingCall.id);
+      if (existingCall.calleeOffline) {
+        const updatedCall: CallInfo = { ...existingCall, calleeOffline: false };
+        this.calls.set(updatedCall.id, updatedCall);
+        this.sendCallState(updatedCall.callerId, updatedCall, 'ringing');
+      }
       this.persistCalls();
-      this.sendCallState(updatedCall.callerId, updatedCall, 'ringing');
     }
 
     this.send(ws, {
@@ -1122,6 +1248,7 @@ export class OfficeRoom {
         startedAt: Date.now(),
       };
       this.calls.set(active.id, active);
+      this.clearRingJob(active.id);
       this.persistCalls();
       this.sendCallState(active.callerId, active, 'accepted');
       this.sendCallState(active.calleeId, active, 'accepted');
@@ -1149,6 +1276,14 @@ export class OfficeRoom {
       calleePushEnabled,
     };
     this.calls.set(call.id, call);
+    if (targetDeviceId && calleePushEnabled) {
+      this.ringJobs.set(call.id, {
+        callId: call.id,
+        targetDeviceId,
+        callerDeviceId: session.deviceId,
+        pulsesSent: 1,
+      });
+    }
     this.persistCalls();
     this.sendCallState(call.callerId, call, 'ringing');
     if (targetOnline) {
@@ -1172,6 +1307,9 @@ export class OfficeRoom {
           targetDeviceId
         )
       );
+      if (calleePushEnabled) {
+        this.scheduleNextRingAlarm();
+      }
     }
   }
 
@@ -1190,12 +1328,14 @@ export class OfficeRoom {
     }
     if (!this.peersById.has(call.callerId) || !this.peersById.has(call.calleeId)) {
       this.calls.delete(call.id);
+      this.clearRingJob(call.id);
       this.persistCalls();
       this.sendCallState(uid, null, 'peer_left');
       return;
     }
     const active: CallInfo = { ...call, status: 'active', calleeOffline: false, startedAt: Date.now() };
     this.calls.set(active.id, active);
+    this.clearRingJob(active.id);
     this.persistCalls();
     this.sendCallState(active.callerId, active, 'accepted');
     this.sendCallState(active.calleeId, active, 'accepted');
@@ -1212,6 +1352,7 @@ export class OfficeRoom {
       return;
     }
     this.calls.delete(call.id);
+    this.clearRingJob(call.id);
     this.persistCalls();
     this.sendCallState(call.callerId, null, 'declined');
     this.sendCallState(call.calleeId, null, 'declined');
@@ -1228,6 +1369,7 @@ export class OfficeRoom {
       return;
     }
     this.calls.delete(call.id);
+    this.clearRingJob(call.id);
     this.persistCalls();
     this.sendCallState(call.callerId, null, 'cancelled');
     this.sendCallState(call.calleeId, null, 'cancelled');
@@ -1244,6 +1386,7 @@ export class OfficeRoom {
       return;
     }
     this.calls.delete(call.id);
+    this.clearRingJob(call.id);
     this.persistCalls();
     this.sendCallState(call.callerId, null, 'ended');
     this.sendCallState(call.calleeId, null, 'ended');
@@ -1262,6 +1405,7 @@ export class OfficeRoom {
         const userCall = this.findUserCall(session.avatar.id);
         if (userCall) {
           this.calls.delete(userCall.id);
+          this.clearRingJob(userCall.id);
           this.persistCalls();
           const otherId =
             userCall.callerId === session.avatar.id ? userCall.calleeId : userCall.callerId;
@@ -1316,7 +1460,7 @@ export default {
     }
 
     const match = url.pathname.match(
-      /^\/room\/([a-zA-Z0-9_-]{1,64})\/(ws|health|info|push\/subscribe|push\/unsubscribe|push\/test)$/
+      /^\/room\/([a-zA-Z0-9_-]{1,64})\/(ws|health|info|push\/subscribe|push\/unsubscribe|push\/test|call\/decline)$/
     );
     if (!match) {
       const assetRes = await env.ASSETS.fetch(request);
@@ -1369,7 +1513,8 @@ export default {
     if (
       endpoint === 'push/subscribe' ||
       endpoint === 'push/unsubscribe' ||
-      endpoint === 'push/test'
+      endpoint === 'push/test' ||
+      endpoint === 'call/decline'
     ) {
       if (request.method !== 'POST') {
         return new Response('Method not allowed', { status: 405 });
