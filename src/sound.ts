@@ -167,7 +167,7 @@ export function playSound(kind: SoundKind, force = false): void {
 export function vibrateCall(): void {
   if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
   try {
-    navigator.vibrate([350, 140, 350, 140, 220]);
+    navigator.vibrate([650, 150, 650, 150, 650]);
   } catch {
     // ignore on unsupported browsers
   }

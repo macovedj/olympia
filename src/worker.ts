@@ -69,8 +69,8 @@ type RingJob = {
   pulsesSent: number;
 };
 
-const MAX_RING_PULSES = 6;
-const RING_PULSE_INTERVAL_MS = 3500;
+const MAX_RING_PULSES = 10;
+const RING_PULSE_INTERVAL_MS = 2500;
 
 type IceServer = {
   urls: string | string[];

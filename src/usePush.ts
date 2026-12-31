@@ -125,7 +125,7 @@ export async function showDesktopNotification(
     tag: uniqueTag,
     requireInteraction: isCall,
     renotify: isCall,
-    vibrate: isCall ? [400, 180, 400, 180, 400] : undefined,
+    vibrate: isCall ? [650, 150, 650, 150, 650] : undefined,
     data: { url: options.url || '/' },
   };
 

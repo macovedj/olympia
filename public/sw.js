@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olympia-pwa-v6';
+const CACHE_NAME = 'olympia-pwa-v7';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -177,7 +177,7 @@ self.addEventListener('push', (event) => {
           requireInteraction: isCall,
           silent: false,
           vibrate: isCall
-            ? [400, 180, 400, 180, 400, 500, 400, 180, 400]
+            ? [650, 150, 650, 150, 650, 250, 650, 150, 650]
             : [140, 80, 140],
           data: {
             url: data.url || '/',
