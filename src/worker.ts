@@ -706,12 +706,13 @@ export class OfficeRoom {
     }
 
     const existingWs = this.peersById.get(avatar.id);
+    const wasTakeover = Boolean(existingWs && existingWs !== ws);
     if (existingWs && existingWs !== ws) {
+      this.dropSession(existingWs, { silent: true });
       existingWs.close(4001, 'duplicate_session');
-      this.dropSession(existingWs);
     }
 
-    const wasKnown = !!session.avatar;
+    const wasKnown = !!session.avatar || wasTakeover;
     session.avatar = avatar;
     if (deviceId) session.deviceId = deviceId;
     this.peersById.set(avatar.id, ws);
@@ -874,15 +875,19 @@ export class OfficeRoom {
     });
   }
 
-  private dropSession(ws: WebSocket): void {
+  private dropSession(ws: WebSocket, options?: { silent?: boolean }): void {
     const session = this.sessions.get(ws);
     if (!session) return;
     this.sessions.delete(ws);
 
     if (session.avatar) {
-      this.peersById.delete(session.avatar.id);
-      delete this.reactions[session.avatar.id];
-      this.broadcast(ws, { type: 'peer_left', id: session.avatar.id });
+      if (this.peersById.get(session.avatar.id) === ws) {
+        this.peersById.delete(session.avatar.id);
+      }
+      if (!options?.silent) {
+        delete this.reactions[session.avatar.id];
+        this.broadcast(ws, { type: 'peer_left', id: session.avatar.id });
+      }
     }
   }
 

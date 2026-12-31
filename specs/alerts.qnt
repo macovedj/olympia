@@ -1,12 +1,12 @@
 // -*- mode: Bluespec; -*-
 /**
- * Standalone specification of Orbit's desktop & Web Push alert pipeline.
+ * Standalone specification of Olympia's desktop & Web Push alert pipeline.
  *
- * Models the exact interaction between four real files in Orbit (`a40b114`):
+ * Models the exact interaction between four real files:
  *   - `src/worker.ts`  (`OfficeRoom.upsertAvatar`, `handleChat`, `notifyRoomSubscribers`)
  *   - `public/sw.js`   (Service Worker `push` listener + `viewingSameRoom` suppression)
  *   - `src/useRoom.ts` (live WebSocket `peer_joined` / `chat` + `isAppBackgrounded()`)
- *   - `src/usePush.ts` (`showDesktopNotification` client-side timestamp tag)
+ *   - `src/usePush.ts` (`showDesktopNotification` preserving server-minted event tags)
  *
  * Unlike the full `orbit.qnt`, this spec omits WebRTC and floorplan geometry so
  * we can model **asynchronous in-flight Web Push delivery**, **tab focus changes**,
@@ -17,12 +17,6 @@
 module alertsProtocol {
   const USERS: Set[str]
   const MAX_EVENTS: int
-  /// Remaining pending repair switch:
-  /// - "silentTakeover": on duplicate-session reconnect (`existingWs !== ws`),
-  ///                     retire the old socket silently without `peer_joined` or Web Push.
-  const FIXES: Set[str]
-
-  pure def hasFix(name: str): bool = FIXES.contains(name)
 
   // ---------------------------------------------------------------------------
   // Types
@@ -145,39 +139,18 @@ module alertsProtocol {
   }
 
   /// User's client reconnects on a new WebSocket before `OfficeRoom` saw the old socket close
-  /// (`worker.ts:706-750`: `existingWs !== ws`).
-  /// - As-built: calls `dropSession(existingWs)`, then `wasKnown = !!session.avatar` is FALSE
-  ///   on the new socket, so it broadcasts `peer_joined` AND fires Web Push (`wasReconnect = true`).
-  /// - Repaired ("silentTakeover"): retires old socket silently, sends `peer_updated`, no alerts.
+  /// (`worker.ts:706-755`: `existingWs !== ws`).
+  /// Retires the superseded socket silently (`dropSession(existingWs, { silent: true })`),
+  /// broadcasts `peer_updated`, and emits no `peer_joined` or Web Push alerts.
   action reconnectTakeover(actor: str): bool = {
     val u = users.get(actor)
-    val eid = nextEventId
-    val emit = not(hasFix("silentTakeover"))
-    val pushes =
-      if (emit)
-        USERS
-          .filter(t => t != actor and users.get(t).pushSubscribed)
-          .map(t => {
-            eventId: eid, actor: actor, target: t, kind: "join",
-            tag: eventTag("join", eid), wasReconnect: true
-          })
-      else Set()
-    val localNotifs =
-      if (emit)
-        USERS
-          .filter(t => t != actor and users.get(t).inRoom and users.get(t).tab == "background")
-          .map(t => {
-            target: t, tag: eventTag("join", eid), eventId: eid, actor: actor,
-            kind: "join", source: "local", wasReconnect: true
-          })
-      else Set()
     all {
       u.inRoom,
       nextEventId <= MAX_EVENTS,
       nextEventId' = nextEventId + 1,
       users' = users,
-      inFlightPush' = inFlightPush.union(pushes),
-      osTray' = upsertTray(osTray, localNotifs),
+      inFlightPush' = inFlightPush,
+      osTray' = osTray,
       shownWhileFocused' = shownWhileFocused,
       lastAction' = "reconnectTakeover"
     }
@@ -340,16 +313,7 @@ module alertsProtocol {
     noAlertWhileFocused
 }
 
-/// Models Olympia desktop & Web Push alerts as currently implemented (with shared eventTag).
-module alertsAsBuilt {
-  import alertsProtocol(USERS = Set("alice", "bob"), MAX_EVENTS = 2, FIXES = Set()).*
-}
-
-/// Models Olympia alerts with `silentTakeover` also applied.
-module alertsRepaired {
-  import alertsProtocol(
-    USERS = Set("alice", "bob"),
-    MAX_EVENTS = 2,
-    FIXES = Set("silentTakeover")
-  ).*
+/// Concrete model of Olympia's desktop & Web Push alert pipeline (2 users, bounded for exhaustive BFS).
+module alerts {
+  import alertsProtocol(USERS = Set("alice", "bob"), MAX_EVENTS = 2).*
 }
