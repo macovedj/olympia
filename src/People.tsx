@@ -1,7 +1,7 @@
-import { AudioLines, CircleHelp, LockKeyhole, Maximize, Maximize2, Mic, MicOff, Radio, Users, Volume2, X } from 'lucide-react';
+import { AudioLines, CircleHelp, LockKeyhole, Maximize, Maximize2, Mic, MicOff, Phone, PhoneCall, PhoneOff, Radio, Users, Volume2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { acoustic, floors, signal, type Avatar } from './model';
+import { acoustic, floors, signal, type Avatar, type CallInfo } from './model';
 import type { PeerConnState } from './useMedia';
 
 export function AvatarIcon({person, status=false}:{person:{emoji:string;color:string;status:string};status?:boolean}) {
@@ -53,7 +53,33 @@ export function ExpandableVideo({stream,title,subtitle}:{stream:MediaStream;titl
   </>;
 }
 
-export function People({local,peers,allRoomPeers=[],onMove,onWalkTo,streams,localStream,peerStates={},hasTurn=false}:{local:Avatar;peers:Avatar[];allRoomPeers?:Avatar[];onMove:(x:number,y:number)=>void;onWalkTo?:(person:Avatar)=>void;streams:Record<string,MediaStream>;localStream:MediaStream|null;peerStates?:Record<string,PeerConnState>;hasTurn?:boolean}) {
+export function People({
+  local,
+  peers,
+  allRoomPeers = [],
+  onMove,
+  onWalkTo,
+  streams,
+  localStream,
+  peerStates = {},
+  hasTurn = false,
+  call = null,
+  onCall,
+  onHangup,
+}: {
+  local: Avatar;
+  peers: Avatar[];
+  allRoomPeers?: Avatar[];
+  onMove: (x: number, y: number) => void;
+  onWalkTo?: (person: Avatar) => void;
+  streams: Record<string, MediaStream>;
+  localStream: MediaStream | null;
+  peerStates?: Record<string, PeerConnState>;
+  hasTurn?: boolean;
+  call?: CallInfo | null;
+  onCall?: (person: Avatar) => void;
+  onHangup?: (callId: string) => void;
+}) {
   const [audioBlocked,setAudioBlocked]=useState(false);
   const [audioRetryTick,setAudioRetryTick]=useState(0);
   const handleAudioBlocked=useCallback(()=>{setAudioBlocked(true);},[]);
@@ -66,33 +92,94 @@ export function People({local,peers,allRoomPeers=[],onMove,onWalkTo,streams,loca
     return()=>{window.removeEventListener('pointerdown',retry);window.removeEventListener('keydown',retry);};
   },[audioBlocked,unlockAudio]);
 
+  const activeCallPeerId =
+    call?.status === 'active'
+      ? call.callerId === local.id
+        ? call.calleeId
+        : call.callerId
+      : null;
+  const ringingPeerId =
+    call?.status === 'ringing'
+      ? call.callerId === local.id
+        ? call.calleeId
+        : call.callerId
+      : null;
+
   const offFloorPeers=allRoomPeers.filter(p=>p.floor!==local.floor);
   const listPeople=[local,...peers,...offFloorPeers];
-  const connected=peers.map(person=>({person,volume:signal(local,person)})).filter(({volume})=>volume>0).sort((a,b)=>b.volume-a.volume);
+  const allOtherPeers = [...peers, ...offFloorPeers];
+  const connected = allOtherPeers
+    .map((person) => {
+      const direct = Boolean(activeCallPeerId) && person.id === activeCallPeerId;
+      const prox = signal(local, person);
+      const volume = direct ? 100 : prox;
+      return { person, volume, direct };
+    })
+    .filter(({ volume }) => volume > 0)
+    .sort((a, b) => Number(b.direct) - Number(a.direct) || b.volume - a.volume);
   return <aside className="sidebar">
     <section className="team-panel panel">
       <div className="panel-header"><div className="panel-icon"><Users size={17}/></div><h2>People</h2><span className="online-count"><i/>{peers.length+offFloorPeers.length+1} online</span></div>
-      <div className="people-list">{listPeople.map(person=>{const self=person.id===local.id, offFloor=person.floor!==local.floor, sub=offFloor?(person.role?`${floors[person.floor].name} · ${person.role}`:floors[person.floor].name):(person.role||person.status);return <button className="person-row" key={person.id} title={self?person.status:offFloor?`Go to ${floors[person.floor].name} · ${person.name}`:`Walk to ${person.name}`} onClick={()=>{if(self)return;if(onWalkTo)onWalkTo(person);else onMove(person.x,person.y);}} disabled={self}><AvatarIcon person={person} status/><span className="person-info"><strong>{person.name||'Guest'} {self&&<em>You</em>}</strong><small>{sub}</small></span>{person.mic?<Mic size={15} className={signal(local,person)>0?'mic-live':''}/>:<MicOff size={15}/>}</button>;})}</div>
+      <div className="people-list">{listPeople.map(person=>{
+        const self=person.id===local.id;
+        const offFloor=person.floor!==local.floor;
+        const isInCallWith = person.id === activeCallPeerId;
+        const isRingingWith = person.id === ringingPeerId;
+        const sub=offFloor?(person.role?`${floors[person.floor].name} · ${person.role}`:floors[person.floor].name):(person.role||person.status);
+        return <div className="person-row-wrap" key={person.id}>
+          <button className="person-row" title={self?person.status:offFloor?`Go to ${floors[person.floor].name} · ${person.name}`:`Walk to ${person.name}`} onClick={()=>{if(self)return;if(onWalkTo)onWalkTo(person);else onMove(person.x,person.y);}} disabled={self}>
+            <AvatarIcon person={person} status/>
+            <span className="person-info"><strong>{person.name||'Guest'} {self&&<em>You</em>}</strong><small>{sub}</small></span>
+            {person.mic?<Mic size={15} className={(isInCallWith || signal(local,person)>0)?'mic-live':''}/>:<MicOff size={15}/>}
+          </button>
+          {!self && onCall && (
+            isInCallWith && call && onHangup ? (
+              <button type="button" className="person-call-btn active" title={`Hang up call with ${person.name}`} aria-label={`Hang up call with ${person.name}`} onClick={() => onHangup(call.id)}>
+                <PhoneOff size={14}/>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`person-call-btn${isRingingWith ? ' ringing' : ''}`}
+                title={isRingingWith ? `Ringing ${person.name}…` : call ? 'Already in a call' : `Call ${person.name}`}
+                aria-label={`Call ${person.name}`}
+                disabled={Boolean(call && !isRingingWith)}
+                onClick={() => onCall(person)}
+              >
+                {isRingingWith ? <PhoneCall size={14}/> : <Phone size={14}/>}
+              </button>
+            )
+          )}
+        </div>;
+      })}</div>
     </section>
     <section className="near-panel panel">
-      <div className="panel-header"><div className="panel-icon violet"><Radio size={17}/></div><h2>Nearby audio</h2><span className="near-count">{connected.length}</span></div>
+      <div className="panel-header"><div className="panel-icon violet"><Radio size={17}/></div><h2>{activeCallPeerId ? 'Audio & Call' : 'Nearby audio'}</h2><span className="near-count">{connected.length}</span></div>
       <div className="near-content">
         {acoustic(local)&&<div className="private-label"><LockKeyhole size={13}/> Private acoustic zone</div>}
         {audioBlocked&&<button type="button" className="audio-unlock-button" onClick={unlockAudio}><Volume2 size={14}/> Tap to enable audio</button>}
-        {!connected.length&&<div className="near-empty">No one in range yet. Walk over to a teammate to connect.</div>}
-        {connected.map(({person,volume})=>{
+        {!connected.length&&<div className="near-empty">No one in range yet. Walk over to a teammate or press the phone icon to call.</div>}
+        {connected.map(({person,volume,direct})=>{
           const rawState=peerStates[person.id]??'connecting';
           const connLabel=rawState==='connected'?'Live':rawState==='failed'?(hasTurn?'Connection failed':'NAT blocked (needs TURN)'):rawState==='disconnected'?'Reconnecting…':'Connecting…';
-          return <div className="peer-card" key={person.id}>
+          return <div className={`peer-card${direct ? ' direct-call' : ''}`} key={person.id}>
             {streams[person.id]&&(person.camera||person.sharing)&&<div className="peer-video"><ExpandableVideo stream={streams[person.id]} title={person.name} subtitle={person.sharing?'Sharing screen':'Camera'}/></div>}
             {streams[person.id]&&<MediaElement stream={streams[person.id]} volume={volume/100} onAutoplayBlocked={handleAudioBlocked} retryTick={audioRetryTick}/>}
-            <div className="peer-line"><AvatarIcon person={person}/><strong>{person.name.split(' ')[0]}</strong><AudioLines size={15}/><span>{volume}%</span></div><div className="volume-track"><span style={{width:`${volume}%`}}/></div>
-            <div className="peer-meta"><span className={`conn-badge ${rawState}`}>{connLabel}</span></div>
+            <div className="peer-line"><AvatarIcon person={person}/><strong>{person.name.split(' ')[0]}</strong>{direct ? <PhoneCall size={14} className="call-live-icon"/> : <AudioLines size={15}/>}<span>{direct ? 'Direct' : `${volume}%`}</span></div>
+            <div className="volume-track"><span style={{width:`${volume}%`}}/></div>
+            <div className="peer-meta">
+              <span className={`conn-badge ${rawState}`}>{connLabel}</span>
+              {direct && call && onHangup && (
+                <button type="button" className="peer-hangup-btn" onClick={() => onHangup(call.id)}>
+                  <PhoneOff size={12}/> End
+                </button>
+              )}
+            </div>
           </div>;
         })}
         {localStream&&(local.camera||local.sharing)&&<div className="peer-card"><div className="peer-video"><ExpandableVideo stream={localStream} title="You" subtitle={local.sharing?'Your screen':'Your camera'}/></div><div className="local-label">Your {local.sharing?'screen':'camera'}</div></div>}
       </div>
     </section>
-    <section className="tip-panel"><CircleHelp size={17}/><div><strong>First time here?</strong><p>Use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to move. You can also click anywhere on the floor.</p></div></section>
+    <section className="tip-panel"><CircleHelp size={17}/><div><strong>First time here?</strong><p>Use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to move, or press the phone icon next to anyone to start a direct call.</p></div></section>
   </aside>;
 }

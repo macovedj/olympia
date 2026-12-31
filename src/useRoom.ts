@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Avatar, ChatMessage } from './model';
+import type { Avatar, CallInfo, CallStateReason, ChatMessage } from './model';
 import { playSound } from './sound';
 import { getDeviceId, showDesktopNotification } from './usePush';
 
@@ -13,20 +13,27 @@ type RoomState = {
   peers: Avatar[];
   messages: ChatMessage[];
   reactions: Record<string, Reaction>;
+  call: CallInfo | null;
   chat: (text: string, scope: Scope) => void;
   react: (emoji: string) => void;
   sendSignal: (target: string, data: unknown) => void;
   subscribeSignal: (listener: (from: string, data: unknown) => void) => () => void;
+  startCall: (targetId: string) => void;
+  acceptCall: (callId: string) => void;
+  declineCall: (callId: string) => void;
+  cancelCall: (callId: string) => void;
+  hangupCall: (callId: string) => void;
 };
 
 type IncomingEvent =
-  | { type: 'snapshot'; peers: Avatar[]; messages: ChatMessage[]; reactions: Record<string, Reaction> }
+  | { type: 'snapshot'; peers: Avatar[]; messages: ChatMessage[]; reactions: Record<string, Reaction>; call?: CallInfo | null }
   | { type: 'peer_joined'; avatar: Avatar; eventTag?: string }
   | { type: 'peer_updated'; avatar: Avatar }
   | { type: 'peer_left'; id: string }
   | { type: 'chat'; message: ChatMessage }
   | { type: 'reaction'; id: string; emoji: string; time: number }
   | { type: 'signal'; from: string; data: unknown }
+  | { type: 'call_state'; call: CallInfo | null; reason?: CallStateReason }
   | { type: 'pong'; time: number }
   | { type: 'error'; error: string };
 
@@ -48,15 +55,23 @@ function isAppBackgrounded(): boolean {
   return document.hidden || !document.hasFocus();
 }
 
-export function useRoom(room: string, local: Avatar, roomTitle?: string): RoomState {
+export function useRoom(
+  room: string,
+  local: Avatar,
+  roomTitle?: string,
+  onCallNotice?: (message: string) => void
+): RoomState {
   const [mode, setMode] = useState<Mode>(room ? 'connecting' : 'preview');
   const [peers, setPeers] = useState<Avatar[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactions, setReactions] = useState<Record<string, Reaction>>({});
+  const [call, setCall] = useState<CallInfo | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const roomRef = useRef(room);
   const roomTitleRef = useRef(roomTitle || 'Olympia Academy');
+  const onCallNoticeRef = useRef(onCallNotice);
+  onCallNoticeRef.current = onCallNotice;
   const localRef = useRef(local);
   const peerIdsRef = useRef<Set<string>>(new Set());
   const retriesRef = useRef(0);
@@ -118,6 +133,7 @@ export function useRoom(room: string, local: Avatar, roomTitle?: string): RoomSt
         setPeers(nextPeers);
         setMessages(Array.isArray(event.messages) ? event.messages.slice(-200) : []);
         setReactions(event.reactions ?? {});
+        setCall(event.call ?? null);
         setMode('live');
         return;
       }
@@ -188,6 +204,38 @@ export function useRoom(room: string, local: Avatar, roomTitle?: string): RoomSt
       case 'signal': {
         for (const listener of listenersRef.current) {
           listener(event.from, event.data);
+        }
+        return;
+      }
+      case 'call_state': {
+        const nextCall = event.call ?? null;
+        setCall(nextCall);
+        if (nextCall && nextCall.status === 'ringing' && nextCall.calleeId === localRef.current.id) {
+          playSound('ring');
+          if (isAppBackgrounded()) {
+            const roomId = roomRef.current;
+            void showDesktopNotification({
+              title: `${nextCall.callerName} is calling you`,
+              body: `Open ${roomTitleRef.current} to answer.`,
+              url: roomId ? `/?room=${encodeURIComponent(roomId)}` : '/',
+              tag: `call-${nextCall.id}`,
+            });
+          }
+        } else if (nextCall && nextCall.status === 'active' && event.reason === 'accepted') {
+          playSound('join');
+        } else if (!nextCall && event.reason) {
+          const msgByReason: Partial<Record<CallStateReason, string>> = {
+            declined: 'Call was declined.',
+            cancelled: 'Call was cancelled.',
+            ended: 'Call ended.',
+            busy: 'That teammate is already on another call.',
+            offline: 'That teammate is no longer online in this room.',
+            peer_left: 'Call ended because the other teammate disconnected.',
+          };
+          const notice = msgByReason[event.reason];
+          if (notice) onCallNoticeRef.current?.(notice);
+        } else if (nextCall && event.reason === 'busy') {
+          onCallNoticeRef.current?.('Already in a call.');
         }
         return;
       }
@@ -431,14 +479,63 @@ export function useRoom(room: string, local: Avatar, roomTitle?: string): RoomSt
     };
   }, []);
 
+  const startCall = useCallback(
+    (targetId: string) => {
+      const id = targetId.trim();
+      if (!id) return;
+      if (!sendRaw({ type: 'call_invite', target: id })) {
+        onCallNoticeRef.current?.('Connect to the live room to place a call.');
+      }
+    },
+    [sendRaw]
+  );
+
+  const acceptCall = useCallback(
+    (callId: string) => {
+      if (!callId) return;
+      sendRaw({ type: 'call_accept', callId });
+    },
+    [sendRaw]
+  );
+
+  const declineCall = useCallback(
+    (callId: string) => {
+      if (!callId) return;
+      sendRaw({ type: 'call_decline', callId });
+    },
+    [sendRaw]
+  );
+
+  const cancelCall = useCallback(
+    (callId: string) => {
+      if (!callId) return;
+      sendRaw({ type: 'call_cancel', callId });
+    },
+    [sendRaw]
+  );
+
+  const hangupCall = useCallback(
+    (callId: string) => {
+      if (!callId) return;
+      sendRaw({ type: 'call_hangup', callId });
+    },
+    [sendRaw]
+  );
+
   return {
     mode,
     peers,
     messages,
     reactions,
+    call,
     chat,
     react,
     sendSignal,
     subscribeSignal,
+    startCall,
+    acceptCall,
+    declineCall,
+    cancelCall,
+    hangupCall,
   };
 }

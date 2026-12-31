@@ -102,3 +102,32 @@
 .push-empty{padding:14px;border-radius:10px;border:1px dashed #3d3b54;background:#191a26;color:#9e9ab5;font-size:12px;text-align:center}
 @media(max-width:600px){.notify-button span{display:none}.notify-button{padding:0 9px}}
 @media(max-width:480px){.notify-button{height:32px;padding:0 8px}.sound-button{width:32px;height:32px}}
+
+.person-row-wrap{display:flex;align-items:center;gap:4px}
+.person-row-wrap .person-row{flex:1;min-width:0}
+.person-call-btn{width:30px;height:30px;border-radius:8px;border:1px solid #35354c;background:#202130;color:#b8b0d1;flex-shrink:0;transition:background .15s,border-color .15s,color .15s}
+.person-call-btn:hover:not(:disabled){border-color:#4b7d66;background:#1a3329;color:#8ee6bc}
+.person-call-btn:disabled{opacity:.35;cursor:not-allowed}
+.person-call-btn.ringing{border-color:#7c63b5;background:#2f2447;color:#d8c4ff;animation:call-pulse 1.3s ease-in-out infinite}
+.person-call-btn.active{border-color:#7a3848;background:#3a1f28;color:#f6a2b4}
+.person-call-btn.active:hover{background:#4d2532;border-color:#9e465b}
+.peer-card.direct-call{border-color:#3a6a55;background:linear-gradient(155deg,#182b24,#1a1b28)}
+.call-live-icon{color:#80dfb0}
+.peer-hangup-btn{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;border:1px solid #6e3543;background:#3a1f28;color:#f6a8b9}
+.peer-hangup-btn:hover{background:#4e2633}
+.call-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:11px 14px;border-radius:12px;border:1px solid #4c4070;background:linear-gradient(135deg,#25203a,#1b1c2a);box-shadow:0 10px 26px #090a1250}
+.call-banner.incoming{border-color:#3f7a60;background:linear-gradient(135deg,#1a3329,#1b1f2e);animation:call-pulse 1.6s ease-in-out infinite}
+.call-banner.active{border-color:#355e4c;background:linear-gradient(135deg,#172d24,#191b27)}
+.call-banner-left{display:flex;align-items:center;gap:11px;min-width:0}
+.call-banner-left strong{display:block;font-size:13.5px;color:#f3effa}
+.call-banner-left small{display:block;font-size:11.5px;color:#a8a2c0;margin-top:2px}
+.call-banner-icon{width:34px;height:34px;border-radius:50%;background:#2f2549;border:1px solid #5e4b8a;color:var(--violet);display:grid;place-items:center;flex-shrink:0}
+.call-banner-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.call-action-btn{height:34px;padding:0 13px;gap:6px;border-radius:9px;font-size:12px;font-weight:700;border:1px solid transparent}
+.call-action-btn.accept{background:#235c44;border-color:#3c8a68;color:#e7fff3}
+.call-action-btn.accept:hover{background:#2c7054}
+.call-action-btn.decline{background:#47222c;border-color:#7c3a4b;color:#ffd6df}
+.call-action-btn.decline:hover{background:#5d2b38}
+.call-action-btn.mute{background:#26243a;border-color:#443e61;color:#e2d9f7}
+.call-action-btn.mute:hover{background:#322e4c}
+@keyframes call-pulse{0%,100%{box-shadow:0 0 0 0 #80dfb030}50%{box-shadow:0 0 0 5px #80dfb000}}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowUpRight, Bell, BellRing, Building2, Check, ChevronDown, Cloud, DoorOpen, Download, Layers3, MapPin, Presentation, Sun, Volume2, VolumeX, Wifi, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Bell, BellRing, Building2, Check, ChevronDown, Cloud, DoorOpen, Download, Layers3, MapPin, Mic, MicOff, Phone, PhoneCall, PhoneOff, Presentation, Sun, Volume2, VolumeX, Wifi, Zap } from 'lucide-react';
 import { Chat, CloudModal, Dock, InstallModal, InviteModal, NotificationsModal, ProfileModal } from './Controls';
 import { Lobby } from './Lobby';
 import { OfficeMap } from './OfficeMap';
@@ -201,14 +201,57 @@ function RoomWorkspace({
     () => ({ ...profile, ...point, ...mediaState, id: clientId, floor }),
     [profile, point, mediaState, floor]
   );
-  const room = useRoom(activeRoom.id, local, activeRoom.title);
+  const room = useRoom(activeRoom.id, local, activeRoom.title, notify);
+  const activeCallPeerId =
+    room.call?.status === 'active'
+      ? room.call.callerId === local.id
+        ? room.call.calleeId
+        : room.call.callerId
+      : null;
   const media = useMedia({
     local,
     peers: room.peers,
+    activeCallPeerId,
     sendSignal: room.sendSignal,
     subscribeSignal: room.subscribeSignal,
     notify,
   });
+
+  const [callElapsedSec, setCallElapsedSec] = useState(0);
+  useEffect(() => {
+    const call = room.call;
+    if (!call || call.status !== 'ringing' || call.calleeId !== local.id) return;
+    const timer = window.setInterval(() => playSound('ring'), 2600);
+    return () => window.clearInterval(timer);
+  }, [room.call, local.id]);
+
+  useEffect(() => {
+    const call = room.call;
+    if (!call || call.status !== 'active') {
+      setCallElapsedSec(0);
+      return;
+    }
+    const update = () => setCallElapsedSec(Math.max(0, Math.floor((Date.now() - call.startedAt) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [room.call]);
+
+  const handleStartCall = useCallback(
+    (person: Avatar) => {
+      media.enableMic();
+      room.startCall(person.id);
+    },
+    [media, room]
+  );
+
+  const handleAcceptCall = useCallback(
+    (callId: string) => {
+      media.enableMic();
+      room.acceptCall(callId);
+    },
+    [media, room]
+  );
 
   useEffect(() => {
     onModeChange(room.mode);
@@ -355,12 +398,76 @@ function RoomWorkspace({
         </div>
       </div>
 
+      {room.call && (() => {
+        const call = room.call;
+        const isIncoming = call.status === 'ringing' && call.calleeId === local.id;
+        const isOutgoing = call.status === 'ringing' && call.callerId === local.id;
+        const peerId = call.callerId === local.id ? call.calleeId : call.callerId;
+        const peerAvatar = room.peers.find((p) => p.id === peerId);
+        const peerName = peerAvatar?.name || (call.callerId === local.id ? call.calleeName : call.callerName);
+        const mm = String(Math.floor(callElapsedSec / 60)).padStart(2, '0');
+        const ss = String(callElapsedSec % 60).padStart(2, '0');
+        return (
+          <div className={`call-banner ${call.status}${isIncoming ? ' incoming' : ''}`} role="status" aria-live="polite">
+            <div className="call-banner-left">
+              {peerAvatar ? <AvatarIcon person={peerAvatar} status /> : <span className="call-banner-icon"><PhoneCall size={18} /></span>}
+              <div>
+                <strong>
+                  {isIncoming
+                    ? `${peerName} is calling you`
+                    : isOutgoing
+                      ? `Calling ${peerName}…`
+                      : `In direct call with ${peerName}`}
+                </strong>
+                <small>
+                  {isIncoming
+                    ? 'Private 1:1 audio & video anywhere in this room'
+                    : isOutgoing
+                      ? 'Waiting for answer…'
+                      : `${mm}:${ss} · ${media.peerStates[peerId] === 'connected' ? 'Connected' : 'Connecting audio…'}`}
+                </small>
+              </div>
+            </div>
+            <div className="call-banner-actions">
+              {isIncoming && (
+                <>
+                  <button type="button" className="call-action-btn accept" onClick={() => handleAcceptCall(call.id)}>
+                    <Phone size={15} /> Accept
+                  </button>
+                  <button type="button" className="call-action-btn decline" onClick={() => room.declineCall(call.id)}>
+                    <PhoneOff size={15} /> Decline
+                  </button>
+                </>
+              )}
+              {isOutgoing && (
+                <button type="button" className="call-action-btn decline" onClick={() => room.cancelCall(call.id)}>
+                  <PhoneOff size={15} /> Cancel
+                </button>
+              )}
+              {call.status === 'active' && (
+                <>
+                  <button type="button" className="call-action-btn mute" onClick={media.toggleMic}>
+                    {media.mic ? <Mic size={15} /> : <MicOff size={15} />}
+                    {media.mic ? 'Mute' : 'Unmute'}
+                  </button>
+                  <button type="button" className="call-action-btn decline" onClick={() => room.hangupCall(call.id)}>
+                    <PhoneOff size={15} /> Hang up
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       <div className="workspace-grid">
         <div className="left-column">
           <OfficeMap
             key={`${activeRoom.id}-${floor}`}
             local={local}
             peers={peers}
+            allRoomPeers={room.peers}
+            activeCallPeerId={activeCallPeerId}
             streams={media.streams}
             reactions={room.reactions}
             move={move}
@@ -393,6 +500,9 @@ function RoomWorkspace({
           localStream={media.localStream}
           peerStates={media.peerStates}
           hasTurn={media.hasTurn}
+          call={room.call}
+          onCall={handleStartCall}
+          onHangup={room.hangupCall}
         />
       </div>
 

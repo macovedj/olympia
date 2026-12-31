@@ -1,6 +1,6 @@
 const SOUND_STORAGE_KEY = 'olympia-sound-enabled';
 
-export type SoundKind = 'join' | 'leave' | 'chat' | 'react' | 'notify';
+export type SoundKind = 'join' | 'leave' | 'chat' | 'react' | 'notify' | 'ring';
 
 let audioCtx: AudioContext | null = null;
 let soundEnabled = loadSoundEnabled();
@@ -102,6 +102,13 @@ const PATTERNS: Record<SoundKind, NoteSpec[]> = {
     { freq: 783.99, start: 0, duration: 0.15, gain: 0.14, type: 'sine' },
     { freq: 1174.66, start: 0.1, duration: 0.3, gain: 0.14, type: 'sine' },
     { freq: 1567.98, start: 0.1, duration: 0.22, gain: 0.05, type: 'triangle' },
+  ],
+  // Warm dual-pulse incoming call ring
+  ring: [
+    { freq: 659.25, start: 0, duration: 0.16, gain: 0.13, type: 'sine' },
+    { freq: 880.0, start: 0.02, duration: 0.16, gain: 0.11, type: 'triangle' },
+    { freq: 659.25, start: 0.24, duration: 0.18, gain: 0.13, type: 'sine' },
+    { freq: 987.77, start: 0.26, duration: 0.22, gain: 0.11, type: 'triangle' },
   ],
 };
 

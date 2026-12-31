@@ -2,6 +2,25 @@ export type Floor = 'office' | 'rooftop' | 'hall';
 export type Profile = { name: string; role: string; color: string; emoji: string; status: string };
 export type Avatar = Profile & { id: string; x: number; y: number; floor: Floor; mic: boolean; camera: boolean; sharing: boolean };
 export type ChatMessage = { id: string; sender: string; name: string; text: string; scope: 'room' | 'nearby'; floor: Floor; time: number };
+export type CallStatus = 'ringing' | 'active';
+export type CallInfo = {
+  id: string;
+  callerId: string;
+  callerName: string;
+  calleeId: string;
+  calleeName: string;
+  status: CallStatus;
+  startedAt: number;
+};
+export type CallStateReason =
+  | 'ringing'
+  | 'accepted'
+  | 'declined'
+  | 'cancelled'
+  | 'ended'
+  | 'busy'
+  | 'offline'
+  | 'peer_left';
 export const WIDTH = 1000, HEIGHT = 620, RADIUS = 150;
 export const floors: Record<Floor, {name:string; description:string}> = {
   office: {name:'Main Office',description:'A little closer, from anywhere.'},

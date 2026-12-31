@@ -4,6 +4,7 @@ import { Avatar, signal } from "./model";
 type UseMediaArgs = {
   local: Avatar;
   peers: Avatar[];
+  activeCallPeerId?: string | null;
   sendSignal: (target: string, data: unknown) => void;
   subscribeSignal: (
     listener: (from: string, data: unknown) => void,
@@ -18,6 +19,7 @@ type UseMediaResult = {
   camera: boolean;
   sharing: boolean;
   toggleMic: () => void;
+  enableMic: () => void;
   toggleCamera: () => void;
   toggleShare: () => void;
   streams: Record<string, MediaStream>;
@@ -98,6 +100,7 @@ function parseWireSignal(data: unknown): WireSignal | null {
 export function useMedia({
   local,
   peers,
+  activeCallPeerId = null,
   sendSignal,
   subscribeSignal,
   notify,
@@ -117,6 +120,8 @@ export function useMedia({
   const notifyRef = useRef(notify);
   const localRef = useRef(local);
   const peersRef = useRef(peers);
+  const activeCallPeerIdRef = useRef(activeCallPeerId);
+  activeCallPeerIdRef.current = activeCallPeerId;
   const micRef = useRef(mic);
   const cameraRef = useRef(camera);
   const sharingRef = useRef(sharing);
@@ -499,7 +504,8 @@ export function useMedia({
           return;
         }
         const knownPeer = peersRef.current.find((p) => p.id === from);
-        if (knownPeer && signal(localRef.current, knownPeer) > 0) {
+        const inDirectCall = Boolean(activeCallPeerIdRef.current) && from === activeCallPeerIdRef.current;
+        if (knownPeer && (inDirectCall || signal(localRef.current, knownPeer) > 0)) {
           state = createPeer(from);
         } else {
           const queue = pendingSignalsRef.current.get(from) ?? [];
@@ -763,7 +769,8 @@ export function useMedia({
     const visiblePeers = new Set<string>();
     for (const peer of peers) {
       if (peer.id === local.id) continue;
-      if (signal(local, peer) <= 0) continue;
+      const inDirectCall = Boolean(activeCallPeerId) && peer.id === activeCallPeerId;
+      if (!inDirectCall && signal(local, peer) <= 0) continue;
       visiblePeers.add(peer.id);
       createPeer(peer.id);
     }
@@ -773,7 +780,7 @@ export function useMedia({
         closePeer(peerId);
       }
     }
-  }, [closePeer, createPeer, local, peers, rtcReady]);
+  }, [activeCallPeerId, closePeer, createPeer, local, peers, rtcReady]);
 
   useEffect(() => {
     let cancelled = false;
@@ -850,11 +857,18 @@ export function useMedia({
     };
   }, []);
 
+  const enableMic = useCallback(() => {
+    if (!micRef.current) {
+      toggleMic();
+    }
+  }, [toggleMic]);
+
   return {
     mic,
     camera,
     sharing,
     toggleMic,
+    enableMic,
     toggleCamera,
     toggleShare,
     streams,
