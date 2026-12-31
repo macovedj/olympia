@@ -17,9 +17,7 @@
 module alertsProtocol {
   const USERS: Set[str]
   const MAX_EVENTS: int
-  /// Protocol repair switches:
-  /// - "dedupTag":       share one deterministic server event tag across WS & Web Push
-  ///                     (and stop `usePush.ts:117` from appending a client `Date.now()`).
+  /// Remaining pending repair switch:
   /// - "silentTakeover": on duplicate-session reconnect (`existingWs !== ws`),
   ///                     retire the old socket silently without `peer_joined` or Web Push.
   const FIXES: Set[str]
@@ -91,25 +89,13 @@ module alertsProtocol {
     kept.union(incoming)
   }
 
-  pure def sharedTag(kind: str, eid: int): str =
+  /// Shared deterministic event tag minted by `worker.ts` (`join-${avatar.id}-${sessionId}`
+  /// / `chat-${message.id}`) and preserved verbatim by `useRoom.ts` + `usePush.ts`.
+  pure def eventTag(kind: str, eid: int): str =
     if (kind == "join")
       if (eid == 1) "join-e1" else "join-e2"
     else
       if (eid == 1) "chat-e1" else "chat-e2"
-
-  pure def serverTag(kind: str, eid: int): str =
-    if (hasFix("dedupTag"))
-      sharedTag(kind, eid)
-    else
-      // `worker.ts:744,813`: `join-${meta.roomSlug}-${Date.now()}`
-      if (kind == "join") "join-server-ts" else "chat-server-ts"
-
-  pure def clientTag(kind: str, eid: int): str =
-    if (hasFix("dedupTag"))
-      sharedTag(kind, eid)
-    else
-      // `usePush.ts:117`: `${options.tag}-${Date.now()}` (client clock != server clock!)
-      if (kind == "join") "join-client-ts" else "chat-client-ts"
 
   // ---------------------------------------------------------------------------
   // Initial state
@@ -138,12 +124,12 @@ module alertsProtocol {
       .filter(t => t != actor and users.get(t).pushSubscribed)
       .map(t => {
         eventId: eid, actor: actor, target: t, kind: "join",
-        tag: serverTag("join", eid), wasReconnect: false
+        tag: eventTag("join", eid), wasReconnect: false
       })
     val localNotifs = USERS
       .filter(t => t != actor and users.get(t).inRoom and users.get(t).tab == "background")
       .map(t => {
-        target: t, tag: clientTag("join", eid), eventId: eid, actor: actor,
+        target: t, tag: eventTag("join", eid), eventId: eid, actor: actor,
         kind: "join", source: "local", wasReconnect: false
       })
     all {
@@ -173,7 +159,7 @@ module alertsProtocol {
           .filter(t => t != actor and users.get(t).pushSubscribed)
           .map(t => {
             eventId: eid, actor: actor, target: t, kind: "join",
-            tag: serverTag("join", eid), wasReconnect: true
+            tag: eventTag("join", eid), wasReconnect: true
           })
       else Set()
     val localNotifs =
@@ -181,7 +167,7 @@ module alertsProtocol {
         USERS
           .filter(t => t != actor and users.get(t).inRoom and users.get(t).tab == "background")
           .map(t => {
-            target: t, tag: clientTag("join", eid), eventId: eid, actor: actor,
+            target: t, tag: eventTag("join", eid), eventId: eid, actor: actor,
             kind: "join", source: "local", wasReconnect: true
           })
       else Set()
@@ -205,12 +191,12 @@ module alertsProtocol {
       .filter(t => t != actor and users.get(t).pushSubscribed)
       .map(t => {
         eventId: eid, actor: actor, target: t, kind: "chat",
-        tag: serverTag("chat", eid), wasReconnect: false
+        tag: eventTag("chat", eid), wasReconnect: false
       })
     val localNotifs = USERS
       .filter(t => t != actor and users.get(t).inRoom and users.get(t).tab == "background")
       .map(t => {
-        target: t, tag: clientTag("chat", eid), eventId: eid, actor: actor,
+        target: t, tag: eventTag("chat", eid), eventId: eid, actor: actor,
         kind: "chat", source: "local", wasReconnect: false
       })
     all {
@@ -354,16 +340,16 @@ module alertsProtocol {
     noAlertWhileFocused
 }
 
-/// Models Orbit `a40b114` desktop & Web Push alerts as currently deployed.
+/// Models Olympia desktop & Web Push alerts as currently implemented (with shared eventTag).
 module alertsAsBuilt {
   import alertsProtocol(USERS = Set("alice", "bob"), MAX_EVENTS = 2, FIXES = Set()).*
 }
 
-/// Models Orbit alerts with both fixes (`dedupTag` + `silentTakeover`).
+/// Models Olympia alerts with `silentTakeover` also applied.
 module alertsRepaired {
   import alertsProtocol(
     USERS = Set("alice", "bob"),
     MAX_EVENTS = 2,
-    FIXES = Set("dedupTag", "silentTakeover")
+    FIXES = Set("silentTakeover")
   ).*
 }

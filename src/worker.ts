@@ -728,9 +728,13 @@ export class OfficeRoom {
       reactions: this.reactions,
     });
 
+    const joinTag = `join-${avatar.id}-${session.sessionId}`;
+
     this.broadcast(
       ws,
-      wasKnown ? { type: 'peer_updated', avatar } : { type: 'peer_joined', avatar }
+      wasKnown
+        ? { type: 'peer_updated', avatar }
+        : { type: 'peer_joined', avatar, eventTag: joinTag }
     );
 
     if (!wasKnown) {
@@ -741,7 +745,7 @@ export class OfficeRoom {
             title: `${avatar.name} entered ${roomTitle}`,
             body: `Step inside to meet them in ${floorName}.`,
             url: this.buildNotificationUrl(meta),
-            tag: `join-${meta.roomSlug || 'room'}-${Date.now()}`,
+            tag: joinTag,
             roomId: meta.roomSlug,
           }),
           session.deviceId
@@ -810,7 +814,7 @@ export class OfficeRoom {
             title: `${from.name} · ${roomTitle}`,
             body: body.length > 140 ? `${body.slice(0, 137)}…` : body,
             url: this.buildNotificationUrl(meta),
-            tag: `chat-${meta.roomSlug || 'room'}-${Date.now()}`,
+            tag: `chat-${message.id}`,
             roomId: meta.roomSlug,
           }),
           session.deviceId

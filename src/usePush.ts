@@ -114,7 +114,7 @@ export async function showDesktopNotification(
   }
 
   const title = options.title || 'Olympia Academy';
-  const uniqueTag = `${options.tag || 'olympia'}-${Date.now()}`;
+  const uniqueTag = options.tag || `olympia-${Date.now()}`;
   const notificationOptions: NotificationOptions = {
     body: options.body,
     icon: '/icons/icon-192.png',

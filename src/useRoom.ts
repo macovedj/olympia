@@ -21,7 +21,7 @@ type RoomState = {
 
 type IncomingEvent =
   | { type: 'snapshot'; peers: Avatar[]; messages: ChatMessage[]; reactions: Record<string, Reaction> }
-  | { type: 'peer_joined'; avatar: Avatar }
+  | { type: 'peer_joined'; avatar: Avatar; eventTag?: string }
   | { type: 'peer_updated'; avatar: Avatar }
   | { type: 'peer_left'; id: string }
   | { type: 'chat'; message: ChatMessage }
@@ -139,7 +139,7 @@ export function useRoom(room: string, local: Avatar, roomTitle?: string): RoomSt
               title: roomTitleRef.current,
               body: `${event.avatar.name} entered the room`,
               url: roomId ? `/?room=${encodeURIComponent(roomId)}` : '/',
-              tag: `join-${roomId}`,
+              tag: event.eventTag || `join-${event.avatar.id}-${Date.now()}`,
             });
           }
         }
@@ -172,7 +172,7 @@ export function useRoom(room: string, local: Avatar, roomTitle?: string): RoomSt
               title: `${event.message.name} · ${roomTitleRef.current}`,
               body: snippet,
               url: roomId ? `/?room=${encodeURIComponent(roomId)}` : '/',
-              tag: `chat-${roomId}`,
+              tag: `chat-${event.message.id}`,
             });
           }
         }
