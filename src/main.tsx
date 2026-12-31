@@ -34,17 +34,32 @@ registerServiceWorker();
 
 const PROFILE_STORAGE_KEY = 'orbit-profile-v2';
 const ROOMS_STORAGE_KEY = 'orbit-rooms-v1';
+const CLIENT_ID_STORAGE_KEY = 'olympia-client-id-v1';
 const floorIcons = { office: Building2, rooftop: Sun, hall: Presentation };
 const movementKeys = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowleft', 'arrowdown', 'arrowright']);
-const clientId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
 
-function parseInitialInvite(): { invitedRoom: RoomInfo | null; defaultFloor: Floor } {
+function getStableClientId(): string {
+  try {
+    const existing = localStorage.getItem(CLIENT_ID_STORAGE_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const created = globalThis.crypto?.randomUUID?.() ?? `u-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    localStorage.setItem(CLIENT_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  }
+}
+
+const clientId = getStableClientId();
+
+function parseInitialInvite(): { invitedRoom: RoomInfo | null; defaultFloor: Floor; autoEnter: boolean } {
   const params = new URLSearchParams(location.search);
   const floorParam = (Object.hasOwn(floors, params.get('floor') || '') ? params.get('floor') : 'office') as Floor;
   const rawRoom = params.get('room');
   const roomId = rawRoom ? sanitizeRoomId(rawRoom) : '';
+  const autoEnter = Boolean(params.get('call')) || location.hash === '#in';
   if (!roomId) {
-    return { invitedRoom: null, defaultFloor: floorParam };
+    return { invitedRoom: null, defaultFloor: floorParam, autoEnter: false };
   }
   const hostName = (params.get('host') || '').trim().slice(0, 64);
   const title = (params.get('title') || '').trim().slice(0, 80) || formatRoomTitle(roomId, hostName);
@@ -57,6 +72,7 @@ function parseInitialInvite(): { invitedRoom: RoomInfo | null; defaultFloor: Flo
       isMine: false,
     },
     defaultFloor: floorParam,
+    autoEnter,
   };
 }
 
@@ -238,9 +254,9 @@ function RoomWorkspace({
   }, [room.call]);
 
   const handleStartCall = useCallback(
-    (person: Avatar) => {
+    (target: { id: string }) => {
       media.enableMic();
-      room.startCall(person.id);
+      room.startCall(target.id);
     },
     [media, room]
   );
@@ -423,7 +439,11 @@ function RoomWorkspace({
                   {isIncoming
                     ? 'Private 1:1 audio & video anywhere in this room'
                     : isOutgoing
-                      ? 'Waiting for answer…'
+                      ? call.calleeOffline
+                        ? call.calleePushEnabled
+                          ? 'App closed — ringing via push notification…'
+                          : 'Offline (push notifications off) — waiting if they open the room…'
+                        : 'Waiting for answer…'
                       : `${mm}:${ss} · ${media.peerStates[peerId] === 'connected' ? 'Connected' : 'Connecting audio…'}`}
                 </small>
               </div>
@@ -494,6 +514,7 @@ function RoomWorkspace({
           local={local}
           peers={peers}
           allRoomPeers={room.peers}
+          members={room.members}
           onMove={move}
           onWalkTo={walkToPerson}
           streams={media.streams}
@@ -537,7 +558,9 @@ function App() {
   const [hasProfile, setHasProfile] = useState<boolean>(() => initialSavedProfile !== null);
   const [invitedRoom] = useState<RoomInfo | null>(() => initialInvite.invitedRoom);
   const [savedRooms, setSavedRooms] = useState<RoomInfo[]>(() => loadSavedRooms());
-  const [activeRoom, setActiveRoom] = useState<RoomInfo | null>(null);
+  const [activeRoom, setActiveRoom] = useState<RoomInfo | null>(() =>
+    initialInvite.autoEnter && initialInvite.invitedRoom && initialSavedProfile ? initialInvite.invitedRoom : null
+  );
   const [floor, setFloor] = useState<Floor>(initialInvite.defaultFloor);
   const [roomMode, setRoomMode] = useState<'preview' | 'connecting' | 'live'>('preview');
 

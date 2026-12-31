@@ -105,6 +105,11 @@
 
 .person-row-wrap{display:flex;align-items:center;gap:4px}
 .person-row-wrap .person-row{flex:1;min-width:0}
+.person-row-wrap.offline .offline-row{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:9px;opacity:.74;cursor:default}
+.person-row-wrap.offline .person-avatar{filter:saturate(.45)}
+.member-push-icon{color:#80dfb0;flex-shrink:0}
+.roster-divider{display:flex;align-items:center;gap:8px;margin:8px 4px 4px;font-size:10px;font-weight:700;letter-spacing:.9px;text-transform:uppercase;color:#8784a3}
+.roster-divider::after{content:'';flex:1;height:1px;background:#2b2c3f}
 .person-call-btn{width:30px;height:30px;border-radius:8px;border:1px solid #35354c;background:#202130;color:#b8b0d1;flex-shrink:0;transition:background .15s,border-color .15s,color .15s}
 .person-call-btn:hover:not(:disabled){border-color:#4b7d66;background:#1a3329;color:#8ee6bc}
 .person-call-btn:disabled{opacity:.35;cursor:not-allowed}

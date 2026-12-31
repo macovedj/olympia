@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Avatar, CallInfo, CallStateReason, ChatMessage } from './model';
+import type { Avatar, CallInfo, CallStateReason, ChatMessage, RoomMember } from './model';
 import { playSound } from './sound';
 import { getDeviceId, showDesktopNotification } from './usePush';
 
@@ -11,6 +11,7 @@ type Reaction = { emoji: string; time: number };
 type RoomState = {
   mode: Mode;
   peers: Avatar[];
+  members: RoomMember[];
   messages: ChatMessage[];
   reactions: Record<string, Reaction>;
   call: CallInfo | null;
@@ -26,7 +27,8 @@ type RoomState = {
 };
 
 type IncomingEvent =
-  | { type: 'snapshot'; peers: Avatar[]; messages: ChatMessage[]; reactions: Record<string, Reaction>; call?: CallInfo | null }
+  | { type: 'snapshot'; peers: Avatar[]; members?: RoomMember[]; messages: ChatMessage[]; reactions: Record<string, Reaction>; call?: CallInfo | null }
+  | { type: 'members_updated'; members: RoomMember[] }
   | { type: 'peer_joined'; avatar: Avatar; eventTag?: string }
   | { type: 'peer_updated'; avatar: Avatar }
   | { type: 'peer_left'; id: string }
@@ -63,6 +65,7 @@ export function useRoom(
 ): RoomState {
   const [mode, setMode] = useState<Mode>(room ? 'connecting' : 'preview');
   const [peers, setPeers] = useState<Avatar[]>([]);
+  const [members, setMembers] = useState<RoomMember[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactions, setReactions] = useState<Record<string, Reaction>>({});
   const [call, setCall] = useState<CallInfo | null>(null);
@@ -131,10 +134,21 @@ export function useRoom(
         const nextPeers = (event.peers ?? []).filter((peer) => peer.id !== localRef.current.id);
         peerIdsRef.current = new Set(nextPeers.map((peer) => peer.id));
         setPeers(nextPeers);
+        setMembers(Array.isArray(event.members) ? event.members : []);
         setMessages(Array.isArray(event.messages) ? event.messages.slice(-200) : []);
         setReactions(event.reactions ?? {});
-        setCall(event.call ?? null);
+        const snapCall = event.call ?? null;
+        setCall(snapCall);
+        if (snapCall && snapCall.status === 'ringing' && snapCall.calleeId === localRef.current.id) {
+          playSound('ring');
+        }
         setMode('live');
+        return;
+      }
+      case 'members_updated': {
+        if (Array.isArray(event.members)) {
+          setMembers(event.members);
+        }
         return;
       }
       case 'peer_joined':
@@ -525,6 +539,7 @@ export function useRoom(
   return {
     mode,
     peers,
+    members,
     messages,
     reactions,
     call,

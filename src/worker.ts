@@ -6,6 +6,7 @@ import {
   type CallInfo,
   type CallStateReason,
   type ChatMessage,
+  type RoomMember,
 } from './model';
 import {
   generateVapidKeys,
@@ -49,6 +50,16 @@ type StoredPushSubscription = {
   deviceId: string;
   name?: string;
   createdAt: number;
+};
+
+type StoredRoomMember = {
+  id: string;
+  name: string;
+  role: string;
+  color: string;
+  emoji: string;
+  deviceId?: string;
+  lastSeenAt: number;
 };
 
 type IceServer = {
@@ -270,6 +281,8 @@ export class OfficeRoom {
   private metaLoaded = false;
   private pushSubs: Record<string, StoredPushSubscription> = {};
   private pushSubsLoaded = false;
+  private members: Record<string, StoredRoomMember> = {};
+  private membersLoaded = false;
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -351,6 +364,7 @@ export class OfficeRoom {
 
   private async savePushSubs(subs: Record<string, StoredPushSubscription>): Promise<void> {
     this.pushSubs = subs;
+    this.pushSubsLoaded = true;
     try {
       await this.state.storage.put('push_subs', subs);
     } catch {
@@ -358,14 +372,86 @@ export class OfficeRoom {
     }
   }
 
-  private buildNotificationUrl(meta: RoomMeta): string {
+  private async loadMembers(): Promise<Record<string, StoredRoomMember>> {
+    if (this.membersLoaded) return this.members;
+    this.membersLoaded = true;
+    try {
+      const stored = await this.state.storage.get<Record<string, StoredRoomMember>>('members');
+      if (stored && isRecord(stored)) {
+        this.members = stored;
+      }
+    } catch {
+      // storage unavailable
+    }
+    return this.members;
+  }
+
+  private async saveMembers(members: Record<string, StoredRoomMember>): Promise<void> {
+    this.members = members;
+    this.membersLoaded = true;
+    try {
+      await this.state.storage.put('members', members);
+    } catch {
+      // storage unavailable
+    }
+  }
+
+  private currentMembers(): RoomMember[] {
+    const pushDeviceIds = new Set(Object.values(this.pushSubs).map((s) => s.deviceId));
+    return Object.values(this.members)
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        color: m.color,
+        emoji: m.emoji,
+        pushEnabled: Boolean(m.deviceId && pushDeviceIds.has(m.deviceId)),
+        lastSeenAt: m.lastSeenAt,
+      }))
+      .sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+  }
+
+  private recordMember(avatar: Avatar, deviceId?: string): void {
+    const next: Record<string, StoredRoomMember> = { ...this.members };
+    if (deviceId) {
+      for (const [id, entry] of Object.entries(next)) {
+        if (id !== avatar.id && entry.deviceId === deviceId && !this.peersById.has(id)) {
+          delete next[id];
+        }
+      }
+    }
+    const prev = next[avatar.id];
+    next[avatar.id] = {
+      id: avatar.id,
+      name: avatar.name || prev?.name || 'Guest',
+      role: avatar.role || prev?.role || '',
+      color: avatar.color || prev?.color || '#aa8cf4',
+      emoji: avatar.emoji || prev?.emoji || '🧑‍🚀',
+      deviceId: deviceId || prev?.deviceId,
+      lastSeenAt: Date.now(),
+    };
+    const keys = Object.keys(next);
+    if (keys.length > 100) {
+      keys
+        .sort((a, b) => next[a].lastSeenAt - next[b].lastSeenAt)
+        .slice(0, keys.length - 100)
+        .forEach((k) => delete next[k]);
+    }
+    this.members = next;
+    this.membersLoaded = true;
+    this.state.waitUntil(this.saveMembers(next));
+    this.broadcast(null, { type: 'members_updated', members: this.currentMembers() });
+  }
+
+  private buildNotificationUrl(meta: RoomMeta, callId?: string): string {
     const slug = meta.roomSlug;
     if (!slug) return '/';
     const params = new URLSearchParams();
     params.set('room', slug);
     if (meta.hostName) params.set('host', meta.hostName);
     if (meta.title) params.set('title', meta.title);
-    return `/?${params.toString()}`;
+    if (callId) params.set('call', callId);
+    return callId ? `/?${params.toString()}#in` : `/?${params.toString()}`;
   }
 
   private async notifyRoomSubscribers(
@@ -537,6 +623,8 @@ export class OfficeRoom {
           .forEach((ep) => delete subs[ep]);
       }
       await this.savePushSubs(subs);
+      await this.loadMembers();
+      this.broadcast(null, { type: 'members_updated', members: this.currentMembers() });
       return json({ ok: true, count: Object.keys(subs).length }, { headers: { 'cache-control': 'no-store' } });
     }
 
@@ -557,6 +645,8 @@ export class OfficeRoom {
       const subs = { ...(await this.loadPushSubs()) };
       delete subs[endpoint];
       await this.savePushSubs(subs);
+      await this.loadMembers();
+      this.broadcast(null, { type: 'members_updated', members: this.currentMembers() });
       return json({ ok: true, count: Object.keys(subs).length }, { headers: { 'cache-control': 'no-store' } });
     }
 
@@ -620,6 +710,8 @@ export class OfficeRoom {
     if (roomSlug) {
       this.state.waitUntil(this.saveMeta({ roomSlug, origin: url.origin }));
     }
+
+    await Promise.all([this.loadMembers(), this.loadPushSubs()]);
 
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -764,9 +856,19 @@ export class OfficeRoom {
       avatar,
     } satisfies ClientAttachment);
 
+    this.recordMember(avatar, session.deviceId);
+
+    const existingCall = this.findUserCall(avatar.id);
+    if (existingCall && existingCall.status === 'ringing' && existingCall.calleeId === avatar.id && existingCall.calleeOffline) {
+      const updatedCall: CallInfo = { ...existingCall, calleeOffline: false };
+      this.calls.set(updatedCall.id, updatedCall);
+      this.sendCallState(updatedCall.callerId, updatedCall, 'ringing');
+    }
+
     this.send(ws, {
       type: 'snapshot',
       peers: this.currentPeers(),
+      members: this.currentMembers(),
       messages: this.messages,
       reactions: this.reactions,
       call: this.findUserCall(avatar.id),
@@ -949,7 +1051,9 @@ export class OfficeRoom {
 
     const targetWs = this.peersById.get(targetId);
     const targetSession = targetWs ? this.sessions.get(targetWs) : undefined;
-    if (!targetSession?.avatar) {
+    const targetOnline = Boolean(targetSession?.avatar);
+    const targetMember = this.members[targetId];
+    if (!targetOnline && !targetMember) {
       this.sendCallState(caller.id, this.findUserCall(caller.id), 'offline');
       return;
     }
@@ -957,6 +1061,7 @@ export class OfficeRoom {
     const callerCall = this.findUserCall(caller.id);
     // Glare auto-accept: if target is already ringing caller, connect them immediately.
     if (
+      targetOnline &&
       callerCall &&
       callerCall.status === 'ringing' &&
       callerCall.callerId === targetId &&
@@ -965,6 +1070,7 @@ export class OfficeRoom {
       const active: CallInfo = {
         ...callerCall,
         status: 'active',
+        calleeOffline: false,
         startedAt: Date.now(),
       };
       this.calls.set(active.id, active);
@@ -978,31 +1084,40 @@ export class OfficeRoom {
       return;
     }
 
+    const targetDeviceId = targetSession?.deviceId || targetMember?.deviceId;
+    const calleePushEnabled = Boolean(
+      targetDeviceId && Object.values(this.pushSubs).some((s) => s.deviceId === targetDeviceId)
+    );
     const call: CallInfo = {
       id: crypto.randomUUID(),
       callerId: caller.id,
       callerName: caller.name || 'Teammate',
       calleeId: targetId,
-      calleeName: targetSession.avatar.name || 'Teammate',
+      calleeName: targetSession?.avatar?.name || targetMember?.name || 'Teammate',
       status: 'ringing',
       startedAt: Date.now(),
+      calleeOffline: !targetOnline,
+      calleePushEnabled,
     };
     this.calls.set(call.id, call);
     this.sendCallState(call.callerId, call, 'ringing');
-    this.sendCallState(call.calleeId, call, 'ringing');
+    if (targetOnline) {
+      this.sendCallState(call.calleeId, call, 'ringing');
+    }
 
-    if (targetSession.deviceId) {
+    if (targetDeviceId) {
       this.state.waitUntil(
         this.notifyRoomSubscribers(
           (meta, roomTitle) => ({
             title: `${call.callerName} is calling you`,
             body: `Tap to answer in ${roomTitle}.`,
-            url: this.buildNotificationUrl(meta),
+            url: this.buildNotificationUrl(meta, call.id),
             tag: `call-${call.id}`,
             roomId: meta.roomSlug,
+            force: !targetOnline,
           }),
           session.deviceId,
-          targetSession.deviceId
+          targetDeviceId
         )
       );
     }

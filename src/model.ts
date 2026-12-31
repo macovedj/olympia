@@ -11,6 +11,17 @@ export type CallInfo = {
   calleeName: string;
   status: CallStatus;
   startedAt: number;
+  calleeOffline?: boolean;
+  calleePushEnabled?: boolean;
+};
+export type RoomMember = {
+  id: string;
+  name: string;
+  role: string;
+  color: string;
+  emoji: string;
+  pushEnabled: boolean;
+  lastSeenAt: number;
 };
 export type CallStateReason =
   | 'ringing'

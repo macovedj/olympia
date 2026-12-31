@@ -1,8 +1,17 @@
-import { AudioLines, CircleHelp, LockKeyhole, Maximize, Maximize2, Mic, MicOff, Phone, PhoneCall, PhoneOff, Radio, Users, Volume2, X } from 'lucide-react';
+import { AudioLines, BellRing, CircleHelp, LockKeyhole, Maximize, Maximize2, Mic, MicOff, Phone, PhoneCall, PhoneOff, Radio, Users, Volume2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { acoustic, floors, signal, type Avatar, type CallInfo } from './model';
+import { acoustic, floors, signal, type Avatar, type CallInfo, type RoomMember } from './model';
 import type { PeerConnState } from './useMedia';
+
+function formatLastSeen(ts: number): string {
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+  if (diffMin < 1) return 'just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
 
 export function AvatarIcon({person, status=false}:{person:{emoji:string;color:string;status:string};status?:boolean}) {
   return <span className="person-avatar" style={{background:person.color}}>{person.emoji}{status&&<i className={`status-dot ${person.status.toLowerCase().replaceAll(' ','-')}`}/>}</span>;
@@ -57,6 +66,7 @@ export function People({
   local,
   peers,
   allRoomPeers = [],
+  members = [],
   onMove,
   onWalkTo,
   streams,
@@ -70,6 +80,7 @@ export function People({
   local: Avatar;
   peers: Avatar[];
   allRoomPeers?: Avatar[];
+  members?: RoomMember[];
   onMove: (x: number, y: number) => void;
   onWalkTo?: (person: Avatar) => void;
   streams: Record<string, MediaStream>;
@@ -77,7 +88,7 @@ export function People({
   peerStates?: Record<string, PeerConnState>;
   hasTurn?: boolean;
   call?: CallInfo | null;
-  onCall?: (person: Avatar) => void;
+  onCall?: (target: { id: string; name: string }) => void;
   onHangup?: (callId: string) => void;
 }) {
   const [audioBlocked,setAudioBlocked]=useState(false);
@@ -107,6 +118,8 @@ export function People({
 
   const offFloorPeers=allRoomPeers.filter(p=>p.floor!==local.floor);
   const listPeople=[local,...peers,...offFloorPeers];
+  const onlineIds = new Set(listPeople.map((p) => p.id));
+  const offlineMembers = members.filter((m) => !onlineIds.has(m.id));
   const allOtherPeers = [...peers, ...offFloorPeers];
   const connected = allOtherPeers
     .map((person) => {
@@ -151,7 +164,51 @@ export function People({
             )
           )}
         </div>;
-      })}</div>
+      })}
+      {offlineMembers.length > 0 && (
+        <>
+          <div className="roster-divider"><span>Offline · {offlineMembers.length}</span></div>
+          {offlineMembers.map((member) => {
+            const isRingingWith = member.id === ringingPeerId;
+            const sub = member.pushEnabled
+              ? `Push alerts on · ${formatLastSeen(member.lastSeenAt)}`
+              : `Offline · ${formatLastSeen(member.lastSeenAt)}`;
+            return (
+              <div className="person-row-wrap offline" key={member.id}>
+                <div className="person-row offline-row" title={sub}>
+                  <AvatarIcon person={{ emoji: member.emoji, color: member.color, status: 'offline' }} />
+                  <span className="person-info">
+                    <strong>{member.name || 'Guest'}</strong>
+                    <small>{sub}</small>
+                  </span>
+                  {member.pushEnabled && <BellRing size={13} className="member-push-icon" aria-label="Push alerts enabled" />}
+                </div>
+                {onCall && (
+                  <button
+                    type="button"
+                    className={`person-call-btn${isRingingWith ? ' ringing' : ''}`}
+                    title={
+                      isRingingWith
+                        ? `Ringing ${member.name} via push…`
+                        : call
+                          ? 'Already in a call'
+                          : member.pushEnabled
+                            ? `Call ${member.name} (rings via push notification)`
+                            : `Call ${member.name} (offline — push notifications not enabled)`
+                    }
+                    aria-label={`Call ${member.name}`}
+                    disabled={Boolean(call && !isRingingWith)}
+                    onClick={() => onCall(member)}
+                  >
+                    {isRingingWith ? <PhoneCall size={14} /> : <Phone size={14} />}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
+      </div>
     </section>
     <section className="near-panel panel">
       <div className="panel-header"><div className="panel-icon violet"><Radio size={17}/></div><h2>{activeCallPeerId ? 'Audio & Call' : 'Nearby audio'}</h2><span className="near-count">{connected.length}</span></div>
