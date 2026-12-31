@@ -77,6 +77,7 @@ const installSteps:Record<InstallPlatform,{heading:string;steps:string[];note?:s
   'chromium-android':{
     heading:'Install on Android',
     steps:['Tap your browser’s menu button (⋮) in the top-right corner.','Tap “Install app” or “Add to Home screen”, then confirm.'],
+    note:'If you already installed Olympia, open it from your home screen. In-app browsers (like Slack/Gmail/WhatsApp) block one-tap install — open in Chrome for automatic install.',
   },
   'chromium-desktop':{
     heading:'Install on Desktop',

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowUpRight, Bell, BellRing, Building2, Check, ChevronDown, Cloud, DoorOpen, Download, Layers3, MapPin, Mic, MicOff, Phone, PhoneCall, PhoneOff, Presentation, Sun, Volume2, VolumeX, Wifi, Zap } from 'lucide-react';
-import { Chat, CloudModal, Dock, InstallModal, InviteModal, NotificationsModal, ProfileModal } from './Controls';
+import { ArrowLeft, Bell, BellRing, Building2, Check, ChevronDown, DoorOpen, Download, Layers3, MapPin, Mic, MicOff, Phone, PhoneCall, PhoneOff, Presentation, Sun, Volume2, VolumeX, Wifi, Zap } from 'lucide-react';
+import { Chat, Dock, InstallModal, InviteModal, NotificationsModal, ProfileModal } from './Controls';
 import { Lobby } from './Lobby';
 import { OfficeMap } from './OfficeMap';
 import { AvatarIcon, People } from './People';
@@ -182,7 +182,6 @@ type RoomWorkspaceProps = {
   onChangeFloor: (next: Floor) => void;
   onModeChange: (mode: 'preview' | 'connecting' | 'live') => void;
   onOpenProfile: () => void;
-  onOpenCloud: () => void;
   onOpenInvite: (url: string, title: string) => void;
   onExitLobby: () => void;
   notify: (text: string) => void;
@@ -197,7 +196,6 @@ function RoomWorkspace({
   onChangeFloor,
   onModeChange,
   onOpenProfile,
-  onOpenCloud,
   onOpenInvite,
   onExitLobby,
   notify,
@@ -447,10 +445,10 @@ function RoomWorkspace({
             <ArrowLeft size={13} />
             <span>Exit to lobby</span>
           </button>
-          <button className={`mode-pill ${room.mode === 'live' ? 'live' : ''}`} onClick={onOpenCloud}>
+          <span className={`mode-pill ${room.mode === 'live' ? 'live' : ''}`}>
             <span className="mode-dot" />
             {room.mode === 'live' ? 'Live room' : room.mode === 'connecting' ? 'Connecting…' : 'Preview mode'}
-          </button>
+          </span>
         </div>
       </div>
 
@@ -608,7 +606,7 @@ function App() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [toast, setToast] = useState('');
-  const [modal, setModal] = useState<'profile' | 'cloud' | 'invite' | 'install' | 'notifications' | null>(null);
+  const [modal, setModal] = useState<'profile' | 'invite' | 'install' | 'notifications' | null>(null);
   const [inviteDialog, setInviteDialog] = useState<{ url: string; title: string }>({ url: '', title: '' });
   const [floorMenu, setFloorMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -981,16 +979,6 @@ function App() {
               <span>Install app</span>
             </button>
           )}
-          <button
-            className="cloud-button"
-            aria-label="Cloudflare Ready"
-            title="Cloudflare Ready"
-            onClick={() => setModal('cloud')}
-          >
-            <Cloud size={17} />
-            <span>Cloudflare Ready</span>
-            <ArrowUpRight size={13} />
-          </button>
           <div className="header-divider right" />
           <button
             className="header-profile"
@@ -1012,7 +1000,6 @@ function App() {
           onChangeFloor={chooseFloor}
           onModeChange={setRoomMode}
           onOpenProfile={() => setModal('profile')}
-          onOpenCloud={() => setModal('cloud')}
           onOpenInvite={(url, title) => {
             setInviteDialog({ url, title });
             setModal('invite');
@@ -1081,9 +1068,6 @@ function App() {
           close={() => setModal(null)}
           save={(next) => saveProfile(next, false)}
         />
-      )}
-      {hasProfile && modal === 'cloud' && (
-        <CloudModal mode={activeRoom ? roomMode : 'live'} close={() => setModal(null)} />
       )}
       {hasProfile && modal === 'invite' && (
         <InviteModal

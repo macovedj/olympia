@@ -89,30 +89,27 @@ if (typeof window !== 'undefined') {
 
 export function registerServiceWorker(): void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
-  const register = () => {
-    navigator.serviceWorker
-      .register('/sw.js', { scope: '/' })
-      .then((reg) => {
-        if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        return reg.update();
-      })
-      .catch(() => {});
-  };
-  if (document.readyState === 'complete') {
-    register();
-  } else {
-    window.addEventListener('load', register, { once: true });
-  }
+  navigator.serviceWorker
+    .register('/sw.js', { scope: '/' })
+    .then((reg) => {
+      if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      return reg.update();
+    })
+    .catch(() => {});
 }
 
 export function useInstall(notify?: (text: string) => void) {
-  const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(() => deferredPrompt);
+  const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(
+    () => deferredPrompt ?? (typeof window !== 'undefined' ? window.__orbitInstallPrompt ?? null : null)
+  );
   const [installed, setInstalled] = useState<boolean>(() => installedFlag || isStandaloneMode());
   const [platform] = useState<InstallPlatform>(getInstallPlatform);
 
   useEffect(() => {
     const sync = () => {
-      setDeferred(deferredPrompt);
+      const current = deferredPrompt ?? (typeof window !== 'undefined' ? window.__orbitInstallPrompt ?? null : null);
+      if (current && !deferredPrompt) deferredPrompt = current;
+      setDeferred(current);
       setInstalled(installedFlag || isStandaloneMode());
     };
     listeners.add(sync);
@@ -140,7 +137,8 @@ export function useInstall(notify?: (text: string) => void) {
   }, [notify]);
 
   const install = useCallback(async (): Promise<InstallOutcome> => {
-    const promptEvent = deferredPrompt;
+    const promptEvent =
+      deferredPrompt ?? (typeof window !== 'undefined' ? window.__orbitInstallPrompt ?? null : null);
     if (!promptEvent) return 'unavailable';
     setDeferredPrompt(null);
     try {
