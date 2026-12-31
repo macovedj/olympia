@@ -115,10 +115,17 @@ export async function showDesktopNotification(
 
   const title = options.title || 'Olympia Academy';
   const uniqueTag = options.tag || `olympia-${Date.now()}`;
-  const notificationOptions: NotificationOptions = {
+  const isCall = uniqueTag.startsWith('call-');
+  const notificationOptions: NotificationOptions & {
+    vibrate?: number[];
+    renotify?: boolean;
+  } = {
     body: options.body,
     icon: '/icons/icon-192.png',
     tag: uniqueTag,
+    requireInteraction: isCall,
+    renotify: isCall,
+    vibrate: isCall ? [400, 180, 400, 180, 400] : undefined,
     data: { url: options.url || '/' },
   };
 

@@ -514,6 +514,7 @@ export function useRoom(
 
   const declineCall = useCallback(
     (callId: string) => {
+      setCall(null);
       if (!callId) return;
       sendRaw({ type: 'call_decline', callId });
     },
@@ -522,6 +523,7 @@ export function useRoom(
 
   const cancelCall = useCallback(
     (callId: string) => {
+      setCall(null);
       if (!callId) return;
       sendRaw({ type: 'call_cancel', callId });
     },
@@ -530,6 +532,7 @@ export function useRoom(
 
   const hangupCall = useCallback(
     (callId: string) => {
+      setCall(null);
       if (!callId) return;
       sendRaw({ type: 'call_hangup', callId });
     },

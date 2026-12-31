@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olympia-pwa-v4';
+const CACHE_NAME = 'olympia-pwa-v5';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -164,15 +164,30 @@ self.addEventListener('push', (event) => {
       }
 
       const uniqueTag = data.tag || `olympia-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const isCall = data.kind === 'call' || uniqueTag.startsWith('call-');
       let shown = false;
       let showError = '';
       try {
-        await self.registration.showNotification(data.title, {
+        const notifOpts = {
           body: data.body,
           icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
           tag: uniqueTag,
-          data: { url: data.url || '/' },
-        });
+          renotify: isCall,
+          requireInteraction: isCall,
+          silent: false,
+          vibrate: isCall
+            ? [400, 180, 400, 180, 400, 500, 400, 180, 400]
+            : [140, 80, 140],
+          data: { url: data.url || '/', kind: data.kind || '', callId: data.callId || '' },
+        };
+        if (isCall) {
+          notifOpts.actions = [
+            { action: 'answer', title: 'Answer' },
+            { action: 'decline', title: 'Decline' },
+          ];
+        }
+        await self.registration.showNotification(data.title, notifOpts);
         shown = true;
       } catch (err) {
         showError = err && err.message ? String(err.message) : 'showNotification failed';
@@ -197,6 +212,9 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  if (event.action === 'decline') {
+    return;
+  }
   const targetPath = (event.notification.data && event.notification.data.url) || '/';
   const targetUrl = new URL(targetPath, self.location.origin).href;
 

@@ -1,6 +1,6 @@
 const SOUND_STORAGE_KEY = 'olympia-sound-enabled';
 
-export type SoundKind = 'join' | 'leave' | 'chat' | 'react' | 'notify' | 'ring';
+export type SoundKind = 'join' | 'leave' | 'chat' | 'react' | 'notify' | 'ring' | 'ringback';
 
 let audioCtx: AudioContext | null = null;
 let soundEnabled = loadSoundEnabled();
@@ -103,12 +103,21 @@ const PATTERNS: Record<SoundKind, NoteSpec[]> = {
     { freq: 1174.66, start: 0.1, duration: 0.3, gain: 0.14, type: 'sine' },
     { freq: 1567.98, start: 0.1, duration: 0.22, gain: 0.05, type: 'triangle' },
   ],
-  // Warm dual-pulse incoming call ring
+  // Melodic phone ringtone tune for incoming calls
   ring: [
-    { freq: 659.25, start: 0, duration: 0.16, gain: 0.13, type: 'sine' },
-    { freq: 880.0, start: 0.02, duration: 0.16, gain: 0.11, type: 'triangle' },
-    { freq: 659.25, start: 0.24, duration: 0.18, gain: 0.13, type: 'sine' },
-    { freq: 987.77, start: 0.26, duration: 0.22, gain: 0.11, type: 'triangle' },
+    { freq: 659.25, start: 0.0, duration: 0.16, gain: 0.16, type: 'sine' },
+    { freq: 1318.51, start: 0.0, duration: 0.14, gain: 0.06, type: 'triangle' },
+    { freq: 783.99, start: 0.15, duration: 0.16, gain: 0.16, type: 'sine' },
+    { freq: 987.77, start: 0.3, duration: 0.18, gain: 0.17, type: 'sine' },
+    { freq: 1318.51, start: 0.46, duration: 0.28, gain: 0.15, type: 'sine' },
+    { freq: 987.77, start: 0.78, duration: 0.15, gain: 0.15, type: 'sine' },
+    { freq: 1174.66, start: 0.93, duration: 0.32, gain: 0.16, type: 'sine' },
+    { freq: 1567.98, start: 0.93, duration: 0.26, gain: 0.06, type: 'triangle' },
+  ],
+  // Classic gentle dual-tone outgoing ringback pulse (440 Hz + 480 Hz)
+  ringback: [
+    { freq: 440.0, start: 0.0, duration: 0.95, gain: 0.055, type: 'sine' },
+    { freq: 480.0, start: 0.0, duration: 0.95, gain: 0.055, type: 'sine' },
   ],
 };
 
@@ -153,4 +162,22 @@ export function playSound(kind: SoundKind, force = false): void {
   }
 
   schedulePattern(ctx, kind);
+}
+
+export function vibrateCall(): void {
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+  try {
+    navigator.vibrate([350, 140, 350, 140, 220]);
+  } catch {
+    // ignore on unsupported browsers
+  }
+}
+
+export function stopVibration(): void {
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+  try {
+    navigator.vibrate(0);
+  } catch {
+    // ignore
+  }
 }

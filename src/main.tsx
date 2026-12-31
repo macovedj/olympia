@@ -24,7 +24,7 @@ import {
   type RoomInfo,
 } from './model';
 import { registerServiceWorker, useInstall } from './useInstall';
-import { isSoundEnabled, playSound, setSoundEnabled, subscribeSoundEnabled } from './sound';
+import { isSoundEnabled, playSound, setSoundEnabled, stopVibration, subscribeSoundEnabled, unlockSound, vibrateCall } from './sound';
 import { useMedia } from './useMedia';
 import { usePush } from './usePush';
 import { useRoom } from './useRoom';
@@ -236,10 +236,30 @@ function RoomWorkspace({
   const [callElapsedSec, setCallElapsedSec] = useState(0);
   useEffect(() => {
     const call = room.call;
-    if (!call || call.status !== 'ringing' || call.calleeId !== local.id) return;
-    const timer = window.setInterval(() => playSound('ring'), 2600);
-    return () => window.clearInterval(timer);
-  }, [room.call, local.id]);
+    if (!call || call.status !== 'ringing') {
+      stopVibration();
+      return;
+    }
+    if (call.calleeId === local.id) {
+      // Incoming call: melodic ringtone + phone vibration repeating until answered/declined
+      playSound('ring');
+      vibrateCall();
+      const timer = window.setInterval(() => {
+        playSound('ring');
+        vibrateCall();
+      }, 2400);
+      return () => {
+        window.clearInterval(timer);
+        stopVibration();
+      };
+    }
+    if (call.callerId === local.id) {
+      // Outgoing call: classic gentle ringback tone so caller hears it ringing
+      playSound('ringback');
+      const timer = window.setInterval(() => playSound('ringback'), 3200);
+      return () => window.clearInterval(timer);
+    }
+  }, [room.call?.id, room.call?.status, room.call?.callerId, room.call?.calleeId, local.id]);
 
   useEffect(() => {
     const call = room.call;
@@ -255,6 +275,7 @@ function RoomWorkspace({
 
   const handleStartCall = useCallback(
     (target: { id: string }) => {
+      unlockSound();
       media.enableMic();
       room.startCall(target.id);
     },
@@ -263,6 +284,8 @@ function RoomWorkspace({
 
   const handleAcceptCall = useCallback(
     (callId: string) => {
+      unlockSound();
+      stopVibration();
       media.enableMic();
       room.acceptCall(callId);
     },

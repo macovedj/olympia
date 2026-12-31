@@ -283,6 +283,7 @@ export class OfficeRoom {
   private pushSubsLoaded = false;
   private members: Record<string, StoredRoomMember> = {};
   private membersLoaded = false;
+  private callsLoaded = false;
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -394,6 +395,48 @@ export class OfficeRoom {
     } catch {
       // storage unavailable
     }
+  }
+
+  private async loadCalls(): Promise<Map<string, CallInfo>> {
+    if (this.callsLoaded) return this.calls;
+    this.callsLoaded = true;
+    try {
+      const stored = await this.state.storage.get<Record<string, CallInfo>>('calls');
+      if (stored && isRecord(stored)) {
+        const now = Date.now();
+        let pruned = false;
+        for (const [id, call] of Object.entries(stored)) {
+          if (!call || typeof call.id !== 'string') continue;
+          // Drop stale ringing calls older than 2 minutes or calls whose caller is gone
+          if (
+            (call.status === 'ringing' && now - call.startedAt > 120_000) ||
+            !this.peersById.has(call.callerId)
+          ) {
+            pruned = true;
+            continue;
+          }
+          this.calls.set(id, call);
+        }
+        if (pruned) {
+          this.persistCalls();
+        }
+      }
+    } catch {
+      // storage unavailable
+    }
+    return this.calls;
+  }
+
+  private persistCalls(): void {
+    const obj: Record<string, CallInfo> = {};
+    for (const [id, call] of this.calls.entries()) {
+      obj[id] = call;
+    }
+    this.state.waitUntil(
+      this.state.storage.put('calls', obj).catch(() => {
+        // storage unavailable
+      })
+    );
   }
 
   private currentMembers(): RoomMember[] {
@@ -711,7 +754,7 @@ export class OfficeRoom {
       this.state.waitUntil(this.saveMeta({ roomSlug, origin: url.origin }));
     }
 
-    await Promise.all([this.loadMembers(), this.loadPushSubs()]);
+    await Promise.all([this.loadMembers(), this.loadPushSubs(), this.loadCalls()]);
 
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -725,7 +768,9 @@ export class OfficeRoom {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    await Promise.all([this.loadMembers(), this.loadPushSubs(), this.loadCalls()]);
+
     const text = typeof message === 'string' ? message : new TextDecoder().decode(message);
     let event: IncomingEvent;
 
@@ -814,12 +859,14 @@ export class OfficeRoom {
     }
   }
 
-  webSocketClose(ws: WebSocket): void {
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    await this.loadCalls();
     this.dropSession(ws);
     if (ws.readyState === WebSocket.CLOSING) ws.close(1000, 'Closed');
   }
 
-  webSocketError(ws: WebSocket): void {
+  async webSocketError(ws: WebSocket): Promise<void> {
+    await this.loadCalls();
     this.dropSession(ws);
   }
 
@@ -862,6 +909,7 @@ export class OfficeRoom {
     if (existingCall && existingCall.status === 'ringing' && existingCall.calleeId === avatar.id && existingCall.calleeOffline) {
       const updatedCall: CallInfo = { ...existingCall, calleeOffline: false };
       this.calls.set(updatedCall.id, updatedCall);
+      this.persistCalls();
       this.sendCallState(updatedCall.callerId, updatedCall, 'ringing');
     }
 
@@ -1074,6 +1122,7 @@ export class OfficeRoom {
         startedAt: Date.now(),
       };
       this.calls.set(active.id, active);
+      this.persistCalls();
       this.sendCallState(active.callerId, active, 'accepted');
       this.sendCallState(active.calleeId, active, 'accepted');
       return;
@@ -1100,6 +1149,7 @@ export class OfficeRoom {
       calleePushEnabled,
     };
     this.calls.set(call.id, call);
+    this.persistCalls();
     this.sendCallState(call.callerId, call, 'ringing');
     if (targetOnline) {
       this.sendCallState(call.calleeId, call, 'ringing');
@@ -1115,6 +1165,8 @@ export class OfficeRoom {
             tag: `call-${call.id}`,
             roomId: meta.roomSlug,
             force: !targetOnline,
+            kind: 'call',
+            callId: call.id,
           }),
           session.deviceId,
           targetDeviceId
@@ -1129,17 +1181,22 @@ export class OfficeRoom {
       this.send(ws, { type: 'error', error: 'hello_required' });
       return;
     }
+    const uid = session.avatar.id;
     const callId = asSafeString(callIdRaw, 80);
-    if (!callId) return;
-    const call = this.calls.get(callId);
-    if (!call || call.status !== 'ringing' || call.calleeId !== session.avatar.id) return;
-    if (!this.peersById.has(call.callerId) || !this.peersById.has(call.calleeId)) {
-      this.calls.delete(callId);
-      this.sendCallState(session.avatar.id, null, 'peer_left');
+    const call = (callId ? this.calls.get(callId) : null) ?? this.findUserCall(uid);
+    if (!call || call.status !== 'ringing' || call.calleeId !== uid) {
+      this.sendCallState(uid, this.findUserCall(uid), 'ended');
       return;
     }
-    const active: CallInfo = { ...call, status: 'active', startedAt: Date.now() };
+    if (!this.peersById.has(call.callerId) || !this.peersById.has(call.calleeId)) {
+      this.calls.delete(call.id);
+      this.persistCalls();
+      this.sendCallState(uid, null, 'peer_left');
+      return;
+    }
+    const active: CallInfo = { ...call, status: 'active', calleeOffline: false, startedAt: Date.now() };
     this.calls.set(active.id, active);
+    this.persistCalls();
     this.sendCallState(active.callerId, active, 'accepted');
     this.sendCallState(active.calleeId, active, 'accepted');
   }
@@ -1147,11 +1204,15 @@ export class OfficeRoom {
   private handleCallDecline(ws: WebSocket, callIdRaw: unknown): void {
     const session = this.sessions.get(ws);
     if (!session?.avatar) return;
+    const uid = session.avatar.id;
     const callId = asSafeString(callIdRaw, 80);
-    if (!callId) return;
-    const call = this.calls.get(callId);
-    if (!call || call.status !== 'ringing' || call.calleeId !== session.avatar.id) return;
-    this.calls.delete(callId);
+    const call = (callId ? this.calls.get(callId) : null) ?? this.findUserCall(uid);
+    if (!call || call.status !== 'ringing' || call.calleeId !== uid) {
+      this.sendCallState(uid, this.findUserCall(uid), 'declined');
+      return;
+    }
+    this.calls.delete(call.id);
+    this.persistCalls();
     this.sendCallState(call.callerId, null, 'declined');
     this.sendCallState(call.calleeId, null, 'declined');
   }
@@ -1159,11 +1220,15 @@ export class OfficeRoom {
   private handleCallCancel(ws: WebSocket, callIdRaw: unknown): void {
     const session = this.sessions.get(ws);
     if (!session?.avatar) return;
+    const uid = session.avatar.id;
     const callId = asSafeString(callIdRaw, 80);
-    if (!callId) return;
-    const call = this.calls.get(callId);
-    if (!call || call.status !== 'ringing' || call.callerId !== session.avatar.id) return;
-    this.calls.delete(callId);
+    const call = (callId ? this.calls.get(callId) : null) ?? this.findUserCall(uid);
+    if (!call || call.status !== 'ringing' || call.callerId !== uid) {
+      this.sendCallState(uid, this.findUserCall(uid), 'cancelled');
+      return;
+    }
+    this.calls.delete(call.id);
+    this.persistCalls();
     this.sendCallState(call.callerId, null, 'cancelled');
     this.sendCallState(call.calleeId, null, 'cancelled');
   }
@@ -1171,13 +1236,15 @@ export class OfficeRoom {
   private handleCallHangup(ws: WebSocket, callIdRaw: unknown): void {
     const session = this.sessions.get(ws);
     if (!session?.avatar) return;
-    const callId = asSafeString(callIdRaw, 80);
-    if (!callId) return;
-    const call = this.calls.get(callId);
-    if (!call) return;
     const uid = session.avatar.id;
-    if (call.callerId !== uid && call.calleeId !== uid) return;
-    this.calls.delete(callId);
+    const callId = asSafeString(callIdRaw, 80);
+    const call = (callId ? this.calls.get(callId) : null) ?? this.findUserCall(uid);
+    if (!call || (call.callerId !== uid && call.calleeId !== uid)) {
+      this.sendCallState(uid, this.findUserCall(uid), 'ended');
+      return;
+    }
+    this.calls.delete(call.id);
+    this.persistCalls();
     this.sendCallState(call.callerId, null, 'ended');
     this.sendCallState(call.calleeId, null, 'ended');
   }
@@ -1195,6 +1262,7 @@ export class OfficeRoom {
         const userCall = this.findUserCall(session.avatar.id);
         if (userCall) {
           this.calls.delete(userCall.id);
+          this.persistCalls();
           const otherId =
             userCall.callerId === session.avatar.id ? userCall.calleeId : userCall.callerId;
           this.sendCallState(otherId, null, 'peer_left');

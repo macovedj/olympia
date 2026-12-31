@@ -18,6 +18,8 @@ export type PushNotificationPayload = {
   tag?: string;
   roomId?: string;
   force?: boolean;
+  kind?: 'call' | 'join' | 'chat' | 'test';
+  callId?: string;
 };
 
 export type WebPushSendResult = {
