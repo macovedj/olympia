@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olympia-pwa-v7';
+const CACHE_NAME = 'olympia-pwa-v8';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -35,6 +35,7 @@ function shouldBypass(url) {
     url.pathname === '/health' ||
     url.pathname === '/rtc-config' ||
     url.pathname.startsWith('/push/') ||
+    url.pathname.startsWith('/spotify/') ||
     url.pathname.startsWith('/room/') ||
     url.pathname.startsWith('/@vite/') ||
     url.pathname.startsWith('/@fs/') ||

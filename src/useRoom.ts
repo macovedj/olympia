@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Avatar, CallInfo, CallStateReason, ChatMessage, RoomMember } from './model';
+import type { Avatar, CalendarEvent, CallInfo, CallStateReason, ChatMessage, Floor, RoomMember } from './model';
 import { playSound } from './sound';
 import { getDeviceId, showDesktopNotification } from './usePush';
 
@@ -12,6 +12,7 @@ type RoomState = {
   mode: Mode;
   peers: Avatar[];
   members: RoomMember[];
+  events: CalendarEvent[];
   messages: ChatMessage[];
   reactions: Record<string, Reaction>;
   call: CallInfo | null;
@@ -24,11 +25,22 @@ type RoomState = {
   declineCall: (callId: string) => void;
   cancelCall: (callId: string) => void;
   hangupCall: (callId: string) => void;
+  createEvent: (input: {
+    title: string;
+    description?: string;
+    startTime: number;
+    endTime: number;
+    floor: Floor;
+    location?: string;
+  }) => void;
+  rsvpEvent: (eventId: string, status: 'yes' | 'maybe' | 'none') => void;
+  deleteEvent: (eventId: string) => void;
 };
 
 type IncomingEvent =
-  | { type: 'snapshot'; peers: Avatar[]; members?: RoomMember[]; messages: ChatMessage[]; reactions: Record<string, Reaction>; call?: CallInfo | null }
+  | { type: 'snapshot'; peers: Avatar[]; members?: RoomMember[]; events?: CalendarEvent[]; messages: ChatMessage[]; reactions: Record<string, Reaction>; call?: CallInfo | null }
   | { type: 'members_updated'; members: RoomMember[] }
+  | { type: 'calendar_updated'; events: CalendarEvent[] }
   | { type: 'peer_joined'; avatar: Avatar; eventTag?: string }
   | { type: 'peer_updated'; avatar: Avatar }
   | { type: 'peer_left'; id: string }
@@ -66,6 +78,7 @@ export function useRoom(
   const [mode, setMode] = useState<Mode>(room ? 'connecting' : 'preview');
   const [peers, setPeers] = useState<Avatar[]>([]);
   const [members, setMembers] = useState<RoomMember[]>([]);
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactions, setReactions] = useState<Record<string, Reaction>>({});
   const [call, setCall] = useState<CallInfo | null>(null);
@@ -135,6 +148,7 @@ export function useRoom(
         peerIdsRef.current = new Set(nextPeers.map((peer) => peer.id));
         setPeers(nextPeers);
         setMembers(Array.isArray(event.members) ? event.members : []);
+        setEvents(Array.isArray(event.events) ? event.events : []);
         setMessages(Array.isArray(event.messages) ? event.messages.slice(-200) : []);
         setReactions(event.reactions ?? {});
         const snapCall = event.call ?? null;
@@ -148,6 +162,12 @@ export function useRoom(
       case 'members_updated': {
         if (Array.isArray(event.members)) {
           setMembers(event.members);
+        }
+        return;
+      }
+      case 'calendar_updated': {
+        if (Array.isArray(event.events)) {
+          setEvents(event.events);
         }
         return;
       }
@@ -539,10 +559,41 @@ export function useRoom(
     [sendRaw]
   );
 
+  const createEvent = useCallback(
+    (input: {
+      title: string;
+      description?: string;
+      startTime: number;
+      endTime: number;
+      floor: Floor;
+      location?: string;
+    }) => {
+      sendRaw({ type: 'calendar_create', event: input });
+    },
+    [sendRaw]
+  );
+
+  const rsvpEvent = useCallback(
+    (eventId: string, status: 'yes' | 'maybe' | 'none') => {
+      if (!eventId) return;
+      sendRaw({ type: 'calendar_rsvp', eventId, status });
+    },
+    [sendRaw]
+  );
+
+  const deleteEvent = useCallback(
+    (eventId: string) => {
+      if (!eventId) return;
+      sendRaw({ type: 'calendar_delete', eventId });
+    },
+    [sendRaw]
+  );
+
   return {
     mode,
     peers,
     members,
+    events,
     messages,
     reactions,
     call,
@@ -555,5 +606,8 @@ export function useRoom(
     declineCall,
     cancelCall,
     hangupCall,
+    createEvent,
+    rsvpEvent,
+    deleteEvent,
   };
 }

@@ -136,3 +136,81 @@
 .call-action-btn.mute{background:#26243a;border-color:#443e61;color:#e2d9f7}
 .call-action-btn.mute:hover{background:#322e4c}
 @keyframes call-pulse{0%,100%{box-shadow:0 0 0 0 #80dfb030}50%{box-shadow:0 0 0 5px #80dfb000}}
+
+.spotify-nav-btn{gap:7px;font-size:12px;font-weight:700;color:#dbd1f2;border:1px solid #3c3a54;background:#222133;border-radius:8px;height:36px;padding:0 10px;max-width:170px;white-space:nowrap}
+.spotify-nav-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spotify-nav-btn:hover{border-color:#357452;background:#1b3025;color:#c9f7dc}
+.spotify-nav-btn svg{color:#1ed760}
+.spotify-nav-btn.playing{border-color:#2c6e49;background:#162d21;color:#a9f0c4}
+.calendar-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid #483d69;background:#252038;color:#dfd2fa;font-size:11px;font-weight:700;height:29px;padding:0 10px;border-radius:20px;white-space:nowrap;margin-bottom:2px}
+.calendar-pill:hover{border-color:#7460a6;background:#31294a}
+.calendar-pill svg{color:var(--violet)}
+.calendar-pill.live{border-color:#356950;background:#183126;color:#9ef0c3}
+.calendar-pill.live svg{color:#80dfb0}
+.event-live-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:9px 13px;border-radius:11px;border:1px solid #42395c;background:#201d31;font-size:12px}
+.event-live-strip.live{border-color:#346950;background:#172d24}
+.event-strip-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:#ede6fa}
+.event-strip-left svg{color:var(--violet)}
+.event-live-strip.live .event-strip-left svg{color:#80dfb0}
+.event-strip-left small{color:#a49ebc}
+.event-strip-actions{display:flex;align-items:center;gap:6px}
+.person-block{display:flex;flex-direction:column;gap:3px}
+.now-playing-pill{display:inline-flex;align-items:center;gap:6px;margin:0 4px 4px 38px;padding:3px 8px;border-radius:999px;border:1px solid #29593e;background:#14281e;color:#9ee8bd;font-size:10.5px;font-weight:600;text-decoration:none;max-width:calc(100% - 42px)}
+.now-playing-pill:hover{background:#1b3829;border-color:#388159}
+.now-playing-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.now-playing-pill svg{color:#1ed760;flex-shrink:0}
+.np-art{width:15px;height:15px;border-radius:3px;object-fit:cover;flex-shrink:0}
+.extras-modal{max-width:540px;width:min(94vw,540px);max-height:88vh;overflow:auto}
+.cal-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.cal-count{font-size:12px;font-weight:700;color:#a5a0be}
+.cal-form{display:grid;gap:10px;padding:12px;border-radius:11px;border:1px solid #393852;background:#181926;margin-bottom:14px}
+.cal-form label{display:grid;gap:5px;font-size:11px;font-weight:700;color:#c3bbd5}
+.cal-form input,.cal-form select{width:100%;height:35px;padding:0 10px;border-radius:8px;border:1px solid #393950;background:#222334;color:#f1eef7;font-size:12.5px}
+.cal-form-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cal-form-row.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cal-list{display:grid;gap:10px}
+.cal-event-card{padding:12px;border-radius:11px;border:1px solid #36364d;background:#1d1e2e;display:grid;gap:8px}
+.cal-event-card.live{border-color:#356d53;background:#162a22}
+.cal-event-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cal-event-title-wrap{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.cal-event-title-wrap strong{font-size:14px;color:#f4f0fc}
+.cal-live-pill{font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:#1c4734;border:1px solid #3a8a65;color:#9cf2c6}
+.cal-event-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11.5px;color:#aba5c4}
+.cal-event-meta span{display:inline-flex;align-items:center;gap:5px}
+.cal-event-desc{font-size:12px;line-height:1.45;color:#cfc8e2}
+.cal-event-attendees{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.cal-rsvp-chip{font-size:11px;padding:2px 8px;border-radius:999px;background:#26263b;border:1px solid #3c3a56;color:#ded8f0}
+.cal-rsvp-chip.yes{background:#193227;border-color:#31624b;color:#9feac2}
+.cal-rsvp-empty{font-size:11px;color:#8783a1}
+.cal-event-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.cal-btn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border-radius:7px;border:1px solid #3d3b56;background:#242437;color:#ddd6f0;font-size:11.5px;font-weight:700;text-decoration:none}
+.cal-btn:hover{border-color:#695a91;background:#2e2b45}
+.cal-btn.active{border-color:#377c5b;background:#1b3b2c;color:#a0f2c7}
+.cal-btn.active-maybe{border-color:#7d6640;background:#352b1b;color:#f4d092}
+.cal-icon-btn{width:28px;height:28px;border-radius:7px;border:1px solid #3b3954;background:#242438;color:#c3bcd9;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.cal-icon-btn:hover{background:#312e49;color:#f2edfb}
+.cal-icon-btn.danger:hover{background:#47222c;border-color:#7c3a4b;color:#ffd2dc}
+.cal-past-wrap{margin-top:12px}
+.cal-past-toggle{font-size:11.5px;font-weight:700;color:#b29de4;text-decoration:underline;text-underline-offset:3px;margin-bottom:8px}
+.spotify-current-card{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:11px;border:1px solid #2e6b4a;background:#152a20;margin-bottom:12px}
+.spotify-art{width:44px;height:44px;border-radius:7px;object-fit:cover;flex-shrink:0}
+.spotify-art.fallback{background:#214231;color:#7ef0a6;display:grid;place-items:center}
+.spotify-current-info{flex:1;min-width:0}
+.spotify-live-label{display:block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:#7ef0a6}
+.spotify-current-info strong,.spotify-current-info small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spotify-current-info strong{font-size:13.5px;color:#f2effa;margin-top:1px}
+.spotify-current-info small{font-size:11.5px;color:#a8ccb8}
+.spotify-current-actions{display:flex;gap:6px;flex-shrink:0}
+.spotify-section{padding:12px;border-radius:11px;border:1px solid #35354c;background:#1a1b29;margin-bottom:10px;display:grid;gap:8px}
+.spotify-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:#efe9fb}
+.spotify-hint{font-size:11.5px;color:#a49ebc;line-height:1.45}
+.spotify-connect-btn{background:#1db954!important;color:#08160d!important;border-color:#1ed760!important}
+.spotify-oauth-row{display:flex;gap:8px;flex-wrap:wrap}
+.spotify-inline-form{display:flex;gap:7px}
+.spotify-inline-form input,.spotify-manual-form input{flex:1;min-width:0;height:35px;padding:0 10px;border-radius:8px;border:1px solid #393950;background:#222334;color:#f1eef7;font-size:12.5px}
+.spotify-manual-form{display:grid;grid-template-columns:1fr 1fr auto;gap:7px}
+.spotify-setup-box{margin-top:2px}
+.spotify-setup-body{display:grid;gap:8px;font-size:11.5px;color:#b2acc8;line-height:1.5}
+.spotify-setup-body code{padding:1px 5px;border-radius:4px;background:#252538;color:#d6c7fa;font-size:10.5px}
+@media(max-width:600px){.spotify-nav-btn span{display:none}.spotify-nav-btn{padding:0 9px}.cal-form-row,.spotify-manual-form{grid-template-columns:1fr}}
+@media(max-width:480px){.spotify-nav-btn{height:32px;padding:0 8px}}

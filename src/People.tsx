@@ -1,4 +1,4 @@
-import { AudioLines, BellRing, CircleHelp, LockKeyhole, Maximize, Maximize2, Mic, MicOff, Phone, PhoneCall, PhoneOff, Radio, Users, Volume2, X } from 'lucide-react';
+import { AudioLines, BellRing, CircleHelp, LockKeyhole, Maximize, Maximize2, Mic, MicOff, Music, Phone, PhoneCall, PhoneOff, Radio, Users, Volume2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { acoustic, floors, signal, type Avatar, type CallInfo, type RoomMember } from './model';
@@ -139,28 +139,51 @@ export function People({
         const isInCallWith = person.id === activeCallPeerId;
         const isRingingWith = person.id === ringingPeerId;
         const sub=offFloor?(person.role?`${floors[person.floor].name} · ${person.role}`:floors[person.floor].name):(person.role||person.status);
-        return <div className="person-row-wrap" key={person.id}>
-          <button className="person-row" title={self?person.status:offFloor?`Go to ${floors[person.floor].name} · ${person.name}`:`Walk to ${person.name}`} onClick={()=>{if(self)return;if(onWalkTo)onWalkTo(person);else onMove(person.x,person.y);}} disabled={self}>
-            <AvatarIcon person={person} status/>
-            <span className="person-info"><strong>{person.name||'Guest'} {self&&<em>You</em>}</strong><small>{sub}</small></span>
-            {person.mic?<Mic size={15} className={(isInCallWith || signal(local,person)>0)?'mic-live':''}/>:<MicOff size={15}/>}
-          </button>
-          {!self && onCall && (
-            isInCallWith && call && onHangup ? (
-              <button type="button" className="person-call-btn active" title={`Hang up call with ${person.name}`} aria-label={`Hang up call with ${person.name}`} onClick={() => onHangup(call.id)}>
-                <PhoneOff size={14}/>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={`person-call-btn${isRingingWith ? ' ringing' : ''}`}
-                title={isRingingWith ? `Ringing ${person.name}…` : call ? 'Already in a call' : `Call ${person.name}`}
-                aria-label={`Call ${person.name}`}
-                disabled={Boolean(call && !isRingingWith)}
-                onClick={() => onCall(person)}
+        const np = person.nowPlaying;
+        const npLabel = np ? (np.artist ? `${np.title} — ${np.artist}` : np.title) : '';
+        return <div className="person-block" key={person.id}>
+          <div className="person-row-wrap">
+            <button className="person-row" title={self?person.status:offFloor?`Go to ${floors[person.floor].name} · ${person.name}`:`Walk to ${person.name}`} onClick={()=>{if(self)return;if(onWalkTo)onWalkTo(person);else onMove(person.x,person.y);}} disabled={self}>
+              <AvatarIcon person={person} status/>
+              <span className="person-info"><strong>{person.name||'Guest'} {self&&<em>You</em>}</strong><small>{sub}</small></span>
+              {person.mic?<Mic size={15} className={(isInCallWith || signal(local,person)>0)?'mic-live':''}/>:<MicOff size={15}/>}
+            </button>
+            {!self && onCall && (
+              isInCallWith && call && onHangup ? (
+                <button type="button" className="person-call-btn active" title={`Hang up call with ${person.name}`} aria-label={`Hang up call with ${person.name}`} onClick={() => onHangup(call.id)}>
+                  <PhoneOff size={14}/>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`person-call-btn${isRingingWith ? ' ringing' : ''}`}
+                  title={isRingingWith ? `Ringing ${person.name}…` : call ? 'Already in a call' : `Call ${person.name}`}
+                  aria-label={`Call ${person.name}`}
+                  disabled={Boolean(call && !isRingingWith)}
+                  onClick={() => onCall(person)}
+                >
+                  {isRingingWith ? <PhoneCall size={14}/> : <Phone size={14}/>}
+                </button>
+              )
+            )}
+          </div>
+          {np && (
+            np.url ? (
+              <a
+                className="now-playing-pill"
+                href={np.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`Listening on Spotify: ${npLabel}`}
               >
-                {isRingingWith ? <PhoneCall size={14}/> : <Phone size={14}/>}
-              </button>
+                {np.albumArt ? <img src={np.albumArt} alt="" className="np-art" /> : <Music size={12} />}
+                <span>{npLabel}</span>
+              </a>
+            ) : (
+              <div className="now-playing-pill" title={`Listening: ${npLabel}`}>
+                {np.albumArt ? <img src={np.albumArt} alt="" className="np-art" /> : <Music size={12} />}
+                <span>{npLabel}</span>
+              </div>
             )
           )}
         </div>;

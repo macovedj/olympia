@@ -1,6 +1,42 @@
 export type Floor = 'office' | 'rooftop' | 'hall';
 export type Profile = { name: string; role: string; color: string; emoji: string; status: string };
-export type Avatar = Profile & { id: string; x: number; y: number; floor: Floor; mic: boolean; camera: boolean; sharing: boolean };
+export type NowPlaying = {
+  title: string;
+  artist: string;
+  url?: string;
+  albumArt?: string;
+  source: 'spotify' | 'link';
+  isPlaying: boolean;
+  updatedAt: number;
+};
+export type Avatar = Profile & {
+  id: string;
+  x: number;
+  y: number;
+  floor: Floor;
+  mic: boolean;
+  camera: boolean;
+  sharing: boolean;
+  nowPlaying?: NowPlaying | null;
+};
+export type CalendarRsvp = {
+  name: string;
+  emoji: string;
+  status: 'yes' | 'maybe';
+};
+export type CalendarEvent = {
+  id: string;
+  title: string;
+  description?: string;
+  startTime: number;
+  endTime: number;
+  floor: Floor;
+  location?: string;
+  createdById: string;
+  createdByName: string;
+  rsvps: Record<string, CalendarRsvp>;
+  createdAt: number;
+};
 export type ChatMessage = { id: string; sender: string; name: string; text: string; scope: 'room' | 'nearby'; floor: Floor; time: number };
 export type CallStatus = 'ringing' | 'active';
 export type CallInfo = {

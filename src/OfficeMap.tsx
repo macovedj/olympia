@@ -37,12 +37,13 @@ export function OfficeMap({local,peers,allRoomPeers,activeCallPeerId=null,stream
         <circle cx={local.x} cy={local.y} r={RADIUS} fill="url(#range)" stroke="#ab92ff" strokeOpacity=".67" strokeDasharray="5 5" strokeWidth="1.35"/>
         {target&&<g><circle cx={target.x} cy={target.y} r="8" fill="none" stroke="#c4b3ff" strokeDasharray="2 2"/><circle cx={target.x} cy={target.y} r="2" fill="#d5c7ff"/></g>}
         {peers.map(p=>{const s=signal(local,p);if(!s)return null;const x=(p.x+local.x)/2,y=(p.y+local.y)/2;return <g key={p.id}><path d={`M${local.x} ${local.y}L${p.x} ${p.y}`} stroke="#ae8dff" strokeWidth="5" opacity=".8" filter="url(#glow)"/><path d={`M${local.x} ${local.y}L${p.x} ${p.y}`} stroke="#baa1ff" strokeWidth="1.5" strokeDasharray="4 3"/><rect x={x-16} y={y-9} width="32" height="17" rx="7" fill="#312946" stroke="#765fa6"/><text x={x} y={y+3} className="signal-label" textAnchor="middle">{s}%</text></g>;})}
-        {all.map(p=>{const self=p.id===local.id, near=signal(local,p)>0, reaction=reactions[p.id], label=self?'You':p.name.split(' ')[0], labelW=Math.max(34,label.length*6.3+15);const pos=rendered[p.id]??p;return <g key={p.id} transform={`translate(${pos.x} ${pos.y})`} className={!self?'remote-avatar':undefined}>
-          <title>{p.name} · {p.status}</title>
+        {all.map(p=>{const self=p.id===local.id, near=signal(local,p)>0, reaction=reactions[p.id], label=self?'You':p.name.split(' ')[0], labelW=Math.max(34,label.length*6.3+15);const pos=rendered[p.id]??p;const np=p.nowPlaying;const npText=np?(np.artist?`${np.title} — ${np.artist}`:np.title):'';return <g key={p.id} transform={`translate(${pos.x} ${pos.y})`} className={!self?'remote-avatar':undefined}>
+          <title>{p.name} · {p.status}{npText?` · 🎵 ${npText}`:''}</title>
           {(near||self)&&<circle r="21" fill="none" stroke={self?'#b997ff':'#9de3c0'} strokeWidth="3" opacity=".61" filter="url(#glow)"/>}
           <circle cy="3" r="18" fill="#131421" opacity=".58"/><circle r="17.5" fill={p.color} stroke={self?'#e6d7ff':near?'#d0ffeb':'#262737'} strokeWidth={self?2.4:1.6}/>
           <text textAnchor="middle" y="6.5" fontSize="20">{p.emoji}</text>
           {!self&&<circle cx="13" cy="12" r="4.5" fill={p.status==='Available'?'#79e4b4':p.status==='In Meeting'?'#f2c086':'#a999eb'} stroke="#222635" strokeWidth="1.5"/>}
+          {np&&<g transform="translate(-14,-13)"><circle r="7.5" fill="#163526" stroke="#1ed760" strokeWidth="1.2"/><text textAnchor="middle" y="3.2" fontSize="9.5" fill="#6ff29d">♪</text></g>}
           <rect x={-labelW/2} y="23" width={labelW} height="18" rx="6" fill={self?'#b79afa':'#212333'} stroke={self?'#cfb9ff':'#49475d'} strokeWidth=".7"/>
           <text x="0" y="35.5" textAnchor="middle" className={`map-name ${self?'self':''}`}>{label}</text>
           {reaction&&Date.now()-reaction.time<2700&&<text key={reaction.time} textAnchor="middle" y="-26" className="map-reaction">{reaction.emoji}</text>}

@@ -3,9 +3,11 @@ import {
   formatRoomTitle,
   signal,
   type Avatar,
+  type CalendarEvent,
   type CallInfo,
   type CallStateReason,
   type ChatMessage,
+  type NowPlaying,
   type RoomMember,
 } from './model';
 import {
@@ -89,6 +91,9 @@ type IncomingEvent =
   | { type: 'call_decline'; callId: unknown }
   | { type: 'call_cancel'; callId: unknown }
   | { type: 'call_hangup'; callId: unknown }
+  | { type: 'calendar_create'; event: unknown }
+  | { type: 'calendar_rsvp'; eventId: unknown; status: unknown }
+  | { type: 'calendar_delete'; eventId: unknown }
   | { type: 'ping' };
 
 export interface Env {
@@ -99,6 +104,7 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  SPOTIFY_CLIENT_ID?: string;
 }
 
 const VAPID_DO_NAME = '__olympia_vapid__';
@@ -184,6 +190,38 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+function asSafeHttpsUrl(value: unknown, max = 400): string | undefined {
+  const s = asSafeString(value, max);
+  if (!s) return undefined;
+  try {
+    const u = new URL(s);
+    if (u.protocol === 'https:') return u.href;
+  } catch {
+    // ignore invalid URL
+  }
+  return undefined;
+}
+
+function validateNowPlaying(value: unknown): NowPlaying | null {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value)) return null;
+  const title = asSafeString(value.title, 120);
+  const artist = typeof value.artist === 'string' && value.artist.trim().length <= 120 ? value.artist.trim() : '';
+  if (!title) return null;
+  const source = value.source === 'spotify' ? 'spotify' : 'link';
+  const isPlaying = typeof value.isPlaying === 'boolean' ? value.isPlaying : true;
+  const updatedAt = isFiniteNumber(value.updatedAt) ? value.updatedAt : Date.now();
+  return {
+    title,
+    artist,
+    url: asSafeHttpsUrl(value.url, 320),
+    albumArt: asSafeHttpsUrl(value.albumArt, 400),
+    source,
+    isPlaying,
+    updatedAt,
+  };
+}
+
 function validateAvatar(value: unknown): Avatar | null {
   if (!isRecord(value)) return null;
 
@@ -201,6 +239,8 @@ function validateAvatar(value: unknown): Avatar | null {
   if (typeof value.camera !== 'boolean') return null;
   if (typeof value.sharing !== 'boolean') return null;
 
+  const nowPlaying = validateNowPlaying(value.nowPlaying);
+
   const avatar: Avatar = {
     id,
     name,
@@ -214,6 +254,7 @@ function validateAvatar(value: unknown): Avatar | null {
     mic: value.mic,
     camera: value.camera,
     sharing: value.sharing,
+    ...(nowPlaying ? { nowPlaying } : {}),
   };
 
   return avatar;
@@ -295,6 +336,8 @@ export class OfficeRoom {
   private membersLoaded = false;
   private callsLoaded = false;
   private ringJobs = new Map<string, RingJob>();
+  private events: CalendarEvent[] = [];
+  private eventsLoaded = false;
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -406,6 +449,36 @@ export class OfficeRoom {
     } catch {
       // storage unavailable
     }
+  }
+
+  private async loadEvents(): Promise<CalendarEvent[]> {
+    if (this.eventsLoaded) return this.events;
+    this.eventsLoaded = true;
+    try {
+      const stored = await this.state.storage.get<CalendarEvent[]>('events');
+      if (Array.isArray(stored)) {
+        const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+        this.events = stored
+          .filter((ev) => ev && typeof ev.id === 'string' && ev.endTime >= cutoff)
+          .sort((a, b) => a.startTime - b.startTime)
+          .slice(0, 100);
+      }
+    } catch {
+      // storage unavailable
+    }
+    return this.events;
+  }
+
+  private persistEvents(): void {
+    this.events.sort((a, b) => a.startTime - b.startTime);
+    if (this.events.length > 100) {
+      this.events = this.events.slice(-100);
+    }
+    this.state.waitUntil(
+      this.state.storage.put('events', this.events).catch(() => {
+        // storage unavailable
+      })
+    );
   }
 
   private async loadCalls(): Promise<Map<string, CallInfo>> {
@@ -877,7 +950,7 @@ export class OfficeRoom {
       this.state.waitUntil(this.saveMeta({ roomSlug, origin: url.origin }));
     }
 
-    await Promise.all([this.loadMembers(), this.loadPushSubs(), this.loadCalls()]);
+    await Promise.all([this.loadMembers(), this.loadPushSubs(), this.loadCalls(), this.loadEvents()]);
 
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -892,7 +965,7 @@ export class OfficeRoom {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    await Promise.all([this.loadMembers(), this.loadPushSubs(), this.loadCalls()]);
+    await Promise.all([this.loadMembers(), this.loadPushSubs(), this.loadCalls(), this.loadEvents()]);
 
     const text = typeof message === 'string' ? message : new TextDecoder().decode(message);
     let event: IncomingEvent;
@@ -971,6 +1044,21 @@ export class OfficeRoom {
         return;
       }
 
+      case 'calendar_create': {
+        this.handleCalendarCreate(ws, event.event);
+        return;
+      }
+
+      case 'calendar_rsvp': {
+        this.handleCalendarRsvp(ws, event.eventId, event.status);
+        return;
+      }
+
+      case 'calendar_delete': {
+        this.handleCalendarDelete(ws, event.eventId);
+        return;
+      }
+
       case 'ping': {
         this.send(ws, { type: 'pong', time: Date.now() });
         return;
@@ -1043,6 +1131,7 @@ export class OfficeRoom {
       type: 'snapshot',
       peers: this.currentPeers(),
       members: this.currentMembers(),
+      events: this.events,
       messages: this.messages,
       reactions: this.reactions,
       call: this.findUserCall(avatar.id),
@@ -1392,6 +1481,93 @@ export class OfficeRoom {
     this.sendCallState(call.calleeId, null, 'ended');
   }
 
+  private handleCalendarCreate(ws: WebSocket, raw: unknown): void {
+    const session = this.sessions.get(ws);
+    if (!session?.avatar) {
+      this.send(ws, { type: 'error', error: 'hello_required' });
+      return;
+    }
+    if (!isRecord(raw)) {
+      this.send(ws, { type: 'error', error: 'invalid_event' });
+      return;
+    }
+    const title = asSafeString(raw.title, 100);
+    const startTime = isFiniteNumber(raw.startTime) ? raw.startTime : 0;
+    const endTime = isFiniteNumber(raw.endTime) ? raw.endTime : 0;
+    const floor: Avatar['floor'] = isFloor(raw.floor) ? raw.floor : session.avatar.floor;
+    if (!title || startTime <= 0 || endTime <= startTime || endTime - startTime > 24 * 60 * 60 * 1000) {
+      this.send(ws, { type: 'error', error: 'invalid_calendar_event' });
+      return;
+    }
+    const description =
+      typeof raw.description === 'string' && raw.description.trim()
+        ? raw.description.trim().slice(0, 400)
+        : undefined;
+    const location =
+      typeof raw.location === 'string' && raw.location.trim()
+        ? raw.location.trim().slice(0, 80)
+        : undefined;
+
+    const ev: CalendarEvent = {
+      id: crypto.randomUUID(),
+      title,
+      description,
+      startTime,
+      endTime,
+      floor,
+      location,
+      createdById: session.avatar.id,
+      createdByName: session.avatar.name || 'Teammate',
+      rsvps: {
+        [session.avatar.id]: {
+          name: session.avatar.name || 'Teammate',
+          emoji: session.avatar.emoji || '🧑‍🚀',
+          status: 'yes',
+        },
+      },
+      createdAt: Date.now(),
+    };
+    this.events.push(ev);
+    this.persistEvents();
+    this.broadcast(null, { type: 'calendar_updated', events: this.events });
+  }
+
+  private handleCalendarRsvp(ws: WebSocket, eventIdRaw: unknown, statusRaw: unknown): void {
+    const session = this.sessions.get(ws);
+    if (!session?.avatar) return;
+    const eventId = asSafeString(eventIdRaw, 80);
+    if (!eventId) return;
+    const ev = this.events.find((e) => e.id === eventId);
+    if (!ev) return;
+    const uid = session.avatar.id;
+    const nextRsvps = { ...(ev.rsvps || {}) };
+    if (statusRaw === 'yes' || statusRaw === 'maybe') {
+      nextRsvps[uid] = {
+        name: session.avatar.name || 'Teammate',
+        emoji: session.avatar.emoji || '🧑‍🚀',
+        status: statusRaw,
+      };
+    } else {
+      delete nextRsvps[uid];
+    }
+    ev.rsvps = nextRsvps;
+    this.persistEvents();
+    this.broadcast(null, { type: 'calendar_updated', events: this.events });
+  }
+
+  private handleCalendarDelete(ws: WebSocket, eventIdRaw: unknown): void {
+    const session = this.sessions.get(ws);
+    if (!session?.avatar) return;
+    const eventId = asSafeString(eventIdRaw, 80);
+    if (!eventId) return;
+    const idx = this.events.findIndex((e) => e.id === eventId);
+    if (idx === -1) return;
+    if (this.events[idx].createdById !== session.avatar.id) return;
+    this.events.splice(idx, 1);
+    this.persistEvents();
+    this.broadcast(null, { type: 'calendar_updated', events: this.events });
+  }
+
   private dropSession(ws: WebSocket, options?: { silent?: boolean }): void {
     const session = this.sessions.get(ws);
     if (!session) return;
@@ -1445,6 +1621,87 @@ export default {
       return json(await getRtcConfig(env), {
         headers: { 'cache-control': 'no-store' },
       });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/spotify/config') {
+      const clientId = env.SPOTIFY_CLIENT_ID?.trim() || null;
+      return json(
+        { ok: true, enabled: Boolean(clientId), clientId },
+        { headers: { 'cache-control': 'no-store' } }
+      );
+    }
+
+    if (request.method === 'GET' && url.pathname === '/spotify/oembed') {
+      const rawUrl = url.searchParams.get('url')?.trim() ?? '';
+      let parsedSpotify: URL;
+      try {
+        parsedSpotify = new URL(rawUrl);
+        if (parsedSpotify.protocol !== 'https:' || parsedSpotify.hostname !== 'open.spotify.com') {
+          return json({ ok: false, error: 'Please paste an open.spotify.com track link.' }, { status: 400 });
+        }
+      } catch {
+        return json({ ok: false, error: 'Invalid Spotify URL.' }, { status: 400 });
+      }
+      try {
+        const cleanUrl = `${parsedSpotify.origin}${parsedSpotify.pathname}`;
+        const oembedRes = await fetch(
+          `https://open.spotify.com/oembed?url=${encodeURIComponent(cleanUrl)}`,
+          { headers: { 'user-agent': 'OlympiaAcademy/1.0' } }
+        );
+        if (!oembedRes.ok) {
+          return json({ ok: false, error: 'Spotify could not resolve that link.' }, { status: 502 });
+        }
+        const oembed = (await oembedRes.json()) as {
+          title?: string;
+          thumbnail_url?: string;
+          author_name?: string;
+        };
+        let title = typeof oembed.title === 'string' ? oembed.title.trim() : '';
+        let artist = typeof oembed.author_name === 'string' ? oembed.author_name.trim() : '';
+        // Try fetching og:description from the track page to pick up the artist name when oEmbed omits it
+        if (!artist) {
+          try {
+            const pageRes = await fetch(cleanUrl, {
+              headers: { 'user-agent': 'Mozilla/5.0 (compatible; OlympiaAcademy/1.0)' },
+            });
+            if (pageRes.ok) {
+              const html = await pageRes.text();
+              const ogDesc =
+                html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+                html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']/i)?.[1];
+              if (ogDesc) {
+                const decoded = ogDesc
+                  .replace(/&amp;/g, '&')
+                  .replace(/&#x27;|&#39;/g, "'")
+                  .replace(/&quot;/g, '"');
+                const parts = decoded.split(/\s*·\s*/);
+                if (parts.length >= 2 && parts[0]) {
+                  artist = parts[0].trim();
+                }
+              }
+            }
+          } catch {
+            // optional artist enrichment
+          }
+        }
+        if (!title) {
+          return json({ ok: false, error: 'Could not read track title from Spotify.' }, { status: 502 });
+        }
+        return json(
+          {
+            ok: true,
+            track: {
+              title: title.slice(0, 120),
+              artist: artist.slice(0, 120),
+              url: cleanUrl,
+              albumArt: typeof oembed.thumbnail_url === 'string' ? oembed.thumbnail_url : undefined,
+            },
+          },
+          { headers: { 'cache-control': 'no-store' } }
+        );
+      } catch {
+        return json({ ok: false, error: 'Failed to contact Spotify.' }, { status: 502 });
+      }
     }
 
     if (request.method === 'GET' && url.pathname === '/push/public-key') {

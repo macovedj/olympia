@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, Bell, BellRing, Building2, Check, ChevronDown, DoorOpen, Download, Layers3, MapPin, Mic, MicOff, Phone, PhoneCall, PhoneOff, Presentation, Sun, Volume2, VolumeX, Wifi, Zap } from 'lucide-react';
+import { ArrowLeft, Bell, BellRing, Building2, Calendar, Check, ChevronDown, DoorOpen, Download, Layers3, MapPin, Mic, MicOff, Music, Phone, PhoneCall, PhoneOff, Presentation, Sun, Volume2, VolumeX, Wifi, Zap } from 'lucide-react';
 import { Chat, Dock, InstallModal, InviteModal, NotificationsModal, ProfileModal } from './Controls';
 import { Lobby } from './Lobby';
 import { OfficeMap } from './OfficeMap';
 import { AvatarIcon, People } from './People';
+import { CalendarModal, SpotifyModal } from './RoomExtras';
 import {
   buildInviteUrl,
   colors,
@@ -20,6 +21,7 @@ import {
   type Avatar,
   type Floor,
   type LiveRoomStatus,
+  type NowPlaying,
   type Profile,
   type RoomInfo,
 } from './model';
@@ -28,6 +30,7 @@ import { isSoundEnabled, playSound, setSoundEnabled, stopVibration, subscribeSou
 import { useMedia } from './useMedia';
 import { usePush } from './usePush';
 import { useRoom } from './useRoom';
+import { useSpotify } from './useSpotify';
 import './index.css';
 
 registerServiceWorker();
@@ -179,6 +182,7 @@ type RoomWorkspaceProps = {
   activeRoom: RoomInfo;
   profile: Profile;
   floor: Floor;
+  nowPlaying: NowPlaying | null;
   onChangeFloor: (next: Floor) => void;
   onModeChange: (mode: 'preview' | 'connecting' | 'live') => void;
   onOpenProfile: () => void;
@@ -193,6 +197,7 @@ function RoomWorkspace({
   activeRoom,
   profile,
   floor,
+  nowPlaying,
   onChangeFloor,
   onModeChange,
   onOpenProfile,
@@ -206,14 +211,21 @@ function RoomWorkspace({
   const [point, setPoint] = useState(initialPoint);
   const [target, setTarget] = useState<{ x: number; y: number } | null>(null);
   const [showChat, setShowChat] = useState(false);
+  const [showCalendar, setShowCalendar] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [mediaState, setMediaState] = useState({ mic: false, camera: false, sharing: false });
   const position = useRef(initialPoint);
   const destination = useRef<{ x: number; y: number } | null>(null);
   const keys = useRef(new Set<string>());
 
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const local = useMemo<Avatar>(
-    () => ({ ...profile, ...point, ...mediaState, id: clientId, floor }),
-    [profile, point, mediaState, floor]
+    () => ({ ...profile, ...point, ...mediaState, id: clientId, floor, nowPlaying }),
+    [profile, point, mediaState, floor, nowPlaying]
   );
   const room = useRoom(activeRoom.id, local, activeRoom.title, notify);
   const activeCallPeerId =
@@ -429,6 +441,18 @@ function RoomWorkspace({
     ? `Hosted by ${activeRoom.hostName} · ${floors[floor].name}`
     : `${floors[floor].name} — ${floors[floor].description}`;
 
+  const upcomingEvents = useMemo(
+    () => room.events.filter((e) => e.endTime >= nowTick).sort((a, b) => a.startTime - b.startTime),
+    [room.events, nowTick]
+  );
+  const liveOrSoonEvent = useMemo(
+    () => upcomingEvents.find((e) => e.startTime <= nowTick + 30 * 60_000) ?? null,
+    [upcomingEvents, nowTick]
+  );
+  const isEventLive = Boolean(
+    liveOrSoonEvent && liveOrSoonEvent.startTime <= nowTick && liveOrSoonEvent.endTime >= nowTick
+  );
+
   return (
     <main className="workspace">
       <div className="workspace-heading">
@@ -441,6 +465,21 @@ function RoomWorkspace({
           <p>{hostSubtitle}</p>
         </div>
         <div className="workspace-heading-actions">
+          <button
+            type="button"
+            className={`calendar-pill ${isEventLive ? 'live' : ''}`}
+            onClick={() => setShowCalendar(true)}
+            title="Open shared room calendar"
+          >
+            <Calendar size={13} />
+            <span>
+              {isEventLive
+                ? 'Live event'
+                : upcomingEvents.length > 0
+                  ? `Calendar · ${upcomingEvents.length}`
+                  : 'Calendar'}
+            </span>
+          </button>
           <button type="button" className="exit-room-pill" onClick={onExitLobby} title="Exit back to the lobby">
             <ArrowLeft size={13} />
             <span>Exit to lobby</span>
@@ -451,6 +490,36 @@ function RoomWorkspace({
           </span>
         </div>
       </div>
+
+      {liveOrSoonEvent && (() => {
+        const minsUntil = Math.max(1, Math.round((liveOrSoonEvent.startTime - nowTick) / 60_000));
+        return (
+          <div className={`event-live-strip ${isEventLive ? 'live' : ''}`} role="status">
+            <div className="event-strip-left">
+              <Calendar size={15} />
+              <strong>{liveOrSoonEvent.title}</strong>
+              <small>
+                {isEventLive ? 'Happening now' : `Starts in ${minsUntil} min`} · {floors[liveOrSoonEvent.floor]?.name}
+                {liveOrSoonEvent.location ? ` (${liveOrSoonEvent.location})` : ''}
+              </small>
+            </div>
+            <div className="event-strip-actions">
+              {liveOrSoonEvent.floor !== floor && (
+                <button
+                  type="button"
+                  className="cal-btn"
+                  onClick={() => onChangeFloor(liveOrSoonEvent.floor)}
+                >
+                  Go to {floors[liveOrSoonEvent.floor]?.name}
+                </button>
+              )}
+              <button type="button" className="cal-btn" onClick={() => setShowCalendar(true)}>
+                Calendar
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {room.call && (() => {
         const call = room.call;
@@ -584,6 +653,23 @@ function RoomWorkspace({
           </span>
         </span>
       </footer>
+
+      {showCalendar && (
+        <CalendarModal
+          room={activeRoom}
+          events={room.events}
+          localId={local.id}
+          currentFloor={floor}
+          onCreate={room.createEvent}
+          onRsvp={room.rsvpEvent}
+          onDelete={room.deleteEvent}
+          onGoToFloor={(f) => {
+            onChangeFloor(f);
+            setShowCalendar(false);
+          }}
+          close={() => setShowCalendar(false)}
+        />
+      )}
     </main>
   );
 }
@@ -606,7 +692,7 @@ function App() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [toast, setToast] = useState('');
-  const [modal, setModal] = useState<'profile' | 'invite' | 'install' | 'notifications' | null>(null);
+  const [modal, setModal] = useState<'profile' | 'invite' | 'install' | 'notifications' | 'spotify' | null>(null);
   const [inviteDialog, setInviteDialog] = useState<{ url: string; title: string }>({ url: '', title: '' });
   const [floorMenu, setFloorMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -620,6 +706,7 @@ function App() {
 
   const pwa = useInstall(notify);
   const push = usePush(notify);
+  const spotify = useSpotify(notify);
   const [soundOn, setSoundOn] = useState<boolean>(isSoundEnabled);
 
   useEffect(() => subscribeSoundEnabled(() => setSoundOn(isSoundEnabled())), []);
@@ -943,6 +1030,20 @@ function App() {
           <div className="header-spacer" />
           <button
             type="button"
+            className={`spotify-nav-btn ${spotify.nowPlaying ? 'playing' : ''}`}
+            aria-label="Spotify listening status"
+            title={
+              spotify.nowPlaying
+                ? `Listening to ${spotify.nowPlaying.title}${spotify.nowPlaying.artist ? ` — ${spotify.nowPlaying.artist}` : ''}`
+                : 'Share what you are listening to on Spotify'
+            }
+            onClick={() => setModal('spotify')}
+          >
+            <Music size={15} />
+            <span>{spotify.nowPlaying ? spotify.nowPlaying.title : 'Spotify'}</span>
+          </button>
+          <button
+            type="button"
             className={`sound-button ${soundOn ? 'on' : ''}`}
             aria-label={soundOn ? 'Mute audio chimes' : 'Unmute audio chimes'}
             aria-pressed={soundOn}
@@ -997,6 +1098,7 @@ function App() {
           activeRoom={activeRoom}
           profile={profile}
           floor={floor}
+          nowPlaying={spotify.nowPlaying}
           onChangeFloor={chooseFloor}
           onModeChange={setRoomMode}
           onOpenProfile={() => setModal('profile')}
@@ -1107,6 +1209,25 @@ function App() {
           onDirectOsTest={() => push.sendDirectOsTest()}
           onToggle={(room) => void push.toggleRoom(room, profile.name)}
           onTest={(room, delaySeconds) => void push.sendTest(room, delaySeconds)}
+          close={() => setModal(null)}
+        />
+      )}
+      {hasProfile && modal === 'spotify' && (
+        <SpotifyModal
+          nowPlaying={spotify.nowPlaying}
+          connected={spotify.connected}
+          hasClientId={spotify.hasClientId}
+          serverConfigured={spotify.serverConfigured}
+          customClientId={spotify.customClientId}
+          onSetCustomClientId={spotify.setCustomClientId}
+          busy={spotify.busy}
+          error={spotify.error}
+          onConnectSpotify={(override) => void spotify.connectSpotify(override)}
+          onDisconnectSpotify={spotify.disconnectSpotify}
+          onRefresh={() => void spotify.refreshNowPlaying()}
+          onPasteLink={spotify.setFromSpotifyLink}
+          onSetManual={spotify.setManualNowPlaying}
+          onClear={spotify.clearNowPlaying}
           close={() => setModal(null)}
         />
       )}
